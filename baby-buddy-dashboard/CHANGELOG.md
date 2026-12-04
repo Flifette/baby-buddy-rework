@@ -1,21 +1,32 @@
 # Changelog
 
-# En préparation
+# 1.7.0
 
-- Une actualisation lente ou partielle conserve les dernières données reçues. Le tableau reprend la synchronisation au retour dans l’application et ignore les réponses de l’ancienne vue ou de l’ancien enfant.
-- La vue Journée charge les occurrences de la date choisie. L’affichage des longues périodes demande moins de calculs, même pendant un minuteur.
-- Un minuteur reste affiché tant que son activité n’est pas enregistrée. En cas de coupure, un message indique si le résultat reste à vérifier avant de réessayer.
-- Ajout de tests mobiles de reprise et d’enregistrement, ainsi que d’un contrôle de connexion à Baby Buddy pour le diagnostic.
-- Lorsqu’un sommeil lancé par minuteur chevauche une occurrence existante, le formulaire indique désormais clairement le type et les horaires du sommeil ou de la sieste en conflit au lieu d’afficher une erreur générique.
-- Les tirages dont l’heure de début et l’heure de fin sont identiques restent désormais modifiables ; seule une heure de fin réellement antérieure au début est refusée.
-- La vue Journée permet désormais d’ouvrir un calendrier natif depuis sa date centrale afin d’accéder directement à une journée précise ; les dates futures sont bloquées et les flèches ainsi que le raccourci « Aujourd’hui » restent disponibles.
-- Lorsqu’un repas existant est déplacé dans le temps, son heure de fin suit automatiquement son heure de début afin de conserver sa durée et d’éviter les périodes invalides ; la vue Journée préserve également le véritable type du repas pendant l’édition.
-- Les modifications d’horaires des repas et des tirages transmettent désormais un instant absolu avec son fuseau, ce qui évite les décalages silencieux et les faux horaires futurs ; les tirages utilisent également un PATCH minimal sans dupliquer l’indication du sein dans la note.
-- La même conversion temporelle fiable est appliquée aux changes, sommeils, temps sur le ventre, notes, lait non bu et réglages de minuteur, aussi bien lors de la création que de la modification.
-- Les occurrences de sommeil de la vue Journée affichent désormais leur durée utile (`42 min`, `5 h 15 min`) à la place du libellé « Sommeil » répété.
-- Le stock estimé représente désormais le stock actuel cumulé, quelle que soit la temporalité sélectionnée ; les quantités tirées, données au biberon et non bues restent propres à la période affichée.
-- La modification d’une quantité de repas n’envoie plus à Baby Buddy les dates et heures inchangées, évitant leur revalidation et les erreurs « informations invalides ».
-- Les durées de sommeil de la vue Croissance en temporalité Jour sont arrondies à une décimale dans les points, les détails et les infobulles.
+## Français
+
+- Dans la vue Journée, touchez la date pour ouvrir le calendrier et retrouver directement une journée passée. Les flèches et le bouton « Aujourd’hui » restent disponibles. Les sommeils y affichent leur durée.
+- Les formulaires transmettent les dates et heures avec un fuseau : repas, tirages, changes, sommeils, temps sur le ventre, notes, lait non bu et réglages de minuteur. Cela corrige un décalage possible entre le navigateur et Baby Buddy, y compris pour un biberon saisi après coup.
+- Quand on modifie un repas, seuls les champs modifiés sont envoyés. Un changement de quantité ou d’heure de fin ne réécrit plus le début enregistré, même si le formulaire n’affiche pas les secondes. Déplacer le début d’un repas conserve sa durée. Les horaires impossibles ou ambigus lors d’un changement d’heure sont signalés avant l’envoi.
+- Le formulaire de repas explique les refus courants de Baby Buddy : heure future, ordre des horaires, chevauchement ou quantité invalide. Les messages sont disponibles en français et en anglais, sans recopier la réponse brute de l’API.
+- Les dépendances de sécurité du backend et les outils de build du frontend ont été mis à jour.
+- Les tirages dont le début et la fin sont identiques restent modifiables. La modification n’envoie que les champs changés et ne duplique pas l’indication du sein dans la note.
+- Après une actualisation lente ou partielle, le dashboard garde les données déjà chargées. Il relance la synchronisation après une coupure ou un retour dans l’application, sans laisser les réponses d’une ancienne vue ou d’un autre enfant remplacer l’affichage.
+- Un minuteur reste affiché tant que l’enregistrement de son activité n’est pas confirmé. En cas de coupure, le dashboard indique quoi vérifier avant de réessayer. Pour un sommeil lancé par minuteur, un chevauchement est signalé avec le type et les horaires du sommeil ou de la sieste en conflit.
+- Le stock estimé indique le stock actuel, quelle que soit la période sélectionnée. Les volumes tirés, donnés au biberon ou non bus restent propres à la période. Dans la vue Croissance en période Jour, les durées de sommeil sont arrondies à une décimale.
+- L’affichage des longues périodes demande moins de calculs, même avec un minuteur actif. Des tests mobiles couvrent la reprise et l’enregistrement, et un contrôle de disponibilité vérifie la connexion à Baby Buddy.
+
+## English
+
+- In the Day view, tap the date to open the calendar and jump straight to a past day. The arrows and Today button are still there. Sleep entries now show their duration.
+- Forms send time-zone-aware timestamps for feedings, pumping, diaper changes, sleep, tummy time, notes, uneaten milk, and timer settings. This fixes a possible offset between the browser and Baby Buddy, including when logging a bottle after the fact.
+- Editing a feeding sends only the fields you change. Changing the amount or end time keeps the original start, including any seconds not shown in the form. Moving the start preserves the feeding’s duration. The form flags ambiguous or nonexistent times around daylight-saving changes before saving.
+- The feeding form explains common Baby Buddy rejections, such as a future time, invalid time order, an overlap, or an invalid amount. Messages are available in English and French and do not display the raw API response.
+- Updated the backend and frontend build dependencies to address security advisories.
+- Pumping records with the same start and end time can still be edited. The form sends only changed fields and no longer duplicates the breast selection in the note.
+- The dashboard keeps loaded data when a refresh is slow or incomplete. It refreshes again after reconnecting or returning to the app, and ignores late responses for a previous view or another child.
+- A timer stays visible until its activity is confirmed saved. If the connection drops, the dashboard tells you what to check before trying again. A sleep timer that overlaps sleep already logged shows the conflicting entry’s type and times.
+- Estimated milk stock shows the current balance, regardless of the period selected. Pumped, bottled, and uneaten amounts still follow the selected period. The daily Growth chart rounds sleep durations to one decimal place.
+- Long periods take less work to display, even with a running timer. Mobile tests cover reconnecting and saving, and a readiness check verifies the connection to Baby Buddy.
 
 # 1.6.1
 
