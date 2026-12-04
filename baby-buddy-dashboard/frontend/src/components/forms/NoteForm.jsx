@@ -4,6 +4,7 @@ import Modal, { FormField, FormInput, FormButton, FormError, DeleteIconButton } 
 import { colors } from "../../utils/colors";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
+import { localDatetimeToApi } from "../../utils/datetime";
 
 function toLocalDatetime(date) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -17,14 +18,26 @@ export default function NoteForm({ childId, entry, onDone, onClose }) {
   const [note, setNote] = useState(entry?.note || "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const remove = async () => { if (!entry?.id) return; setSaving(true); try { await api.deleteNote(entry.id); onDone(); } catch { setSaving(false); } };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const remove = async () => {
+    if (!entry?.id || saving) return;
     setError("");
     setSaving(true);
     try {
-      const data = { note: note.trim(), time: `${time}:00` };
+      await api.deleteNote(entry.id);
+      onDone();
+    } catch (requestError) {
+      setError(t(apiErrorTranslationKey(requestError)));
+      setSaving(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    setError("");
+    setSaving(true);
+    try {
+      const data = { note: note.trim(), time: localDatetimeToApi(time) };
       if (isEdit) {
         await api.updateNote(entry.id, data);
       } else {
@@ -39,7 +52,7 @@ export default function NoteForm({ childId, entry, onDone, onClose }) {
   };
 
   return (
-    <Modal title={t(isEdit ? "form.note.edit" : "form.note.add")} onClose={onClose}>
+    <Modal title={t(isEdit ? "form.note.edit" : "form.note.add")} onClose={onClose} busy={saving}>
       <form onSubmit={handleSubmit}>
         <FormField label={t("common.time")}>
           <FormInput

@@ -32,6 +32,7 @@ Above all, I want to offer a hundred million thanks to [herveaurel/HomeAssistant
 ## Features
 
 - Overview, Growth, Day, Routine, and Notes views
+- A calendar in the Day view for jumping directly to a past date
 - Responsive desktop, tablet, and mobile interface
 - Quick create, edit, and delete forms
 - Feeding, sleep, diaper, pumping, tummy-time, measurement, and note tracking
@@ -42,6 +43,8 @@ Above all, I want to offer a hundred million thanks to [herveaurel/HomeAssistant
 - Localized Baby Buddy activity data, dates, charts, forms, and tooltips
 
 Uneaten milk is stored by this dashboard in `/data/milk-waste.json`. It reduces the amount actually consumed but is never sent to Baby Buddy as another feeding and is never deducted from stock a second time.
+
+See the [changelog](baby-buddy-dashboard/CHANGELOG.md) for recent changes and the [add-on documentation](baby-buddy-dashboard/DOCS.md) for help with feeding times or interrupted saves.
 
 ## Language selection
 
