@@ -15,6 +15,13 @@ const reply = (response, status, body) => {
   response.end(JSON.stringify(body));
 };
 
+async function readJson(incoming) {
+  incoming.setEncoding("utf8");
+  let body = "";
+  for await (const chunk of incoming) body += chunk;
+  return JSON.parse(body);
+}
+
 function listen(server) {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -94,8 +101,12 @@ export async function startFixture(test) {
     start: new Date(Date.now() - 21_600_000).toISOString(),
     end: new Date(Date.now() - 21_300_000).toISOString(),
   };
-  const state = { timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, sleepPosts: [] };
+  const state = {
+    timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, sleepPosts: [],
+    feedingRejection: null, feedingPosts: [], feedingPatches: [],
+  };
   const sleep = [];
+  const createdFeedings = [];
 
   const fixture = createServer(async (incoming, response) => {
     const path = incoming.url.split("?")[0];
@@ -120,7 +131,30 @@ export async function startFixture(test) {
     if (incoming.headers.authorization !== `Token ${token}`) return reply(response, 401, {});
     if (path === "/api/children/") return reply(response, 200, list([fixtureChild]));
     if (path === "/api/timers/") return reply(response, 200, list(state.timer ? [state.timer] : []));
-    if (path === "/api/feedings/") return reply(response, 200, list([state.feeding]));
+    if (path === "/api/feedings/") {
+      if (incoming.method === "GET") return reply(response, 200, list([state.feeding, ...createdFeedings]));
+      if (incoming.method === "POST") {
+        try {
+          const data = await readJson(incoming);
+          state.feedingPosts.push(data);
+          if (state.feedingRejection) return reply(response, 400, state.feedingRejection);
+          const entry = { ...data, id: 100 + createdFeedings.length };
+          createdFeedings.push(entry);
+          return reply(response, 201, entry);
+        } catch {
+          return reply(response, 400, { detail: "Invalid fixture request" });
+        }
+      }
+    }
+    if (path === `/api/feedings/${state.feeding.id}/` && incoming.method === "PATCH") {
+      try {
+        const data = await readJson(incoming);
+        state.feedingPatches.push(data);
+        return reply(response, 200, Object.assign(state.feeding, data));
+      } catch {
+        return reply(response, 400, { detail: "Invalid fixture request" });
+      }
+    }
     if (path === "/api/sleep/") {
       if (incoming.method === "GET") {
         return state.sleepReadUnavailable
@@ -129,10 +163,7 @@ export async function startFixture(test) {
       }
       if (incoming.method === "POST") {
         try {
-          incoming.setEncoding("utf8");
-          let body = "";
-          for await (const chunk of incoming) body += chunk;
-          const data = JSON.parse(body);
+          const data = await readJson(incoming);
           state.sleepPosts.push(data);
           if (state.sleepWriteUnavailable) return reply(response, 504, { detail: "Fixture write unavailable" });
           if (!state.timer || data.timer !== state.timer.id || data.child !== fixtureChild.id) {

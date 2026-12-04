@@ -28,6 +28,14 @@ If a save could not be confirmed, check the activity in **Day** or check the act
 
 For diagnostics, the authenticated `/api/ready` route checks that the Dashboard can reach the Baby Buddy API and returns only a readiness status. `/healthz` reports whether the Dashboard process is running.
 
+### Day view and feeding times
+
+In **Day**, tap the date to open the calendar and jump directly to a past day. Use the arrows to move day by day or **Today** to return to the current date.
+
+Feeding times are entered in your device’s local time. If you edit only the end time or the amount, the dashboard leaves the original start time untouched, including seconds not shown in the form. When the clocks change, choose a different time if the one entered is skipped or occurs twice.
+
+When Baby Buddy rejects a feeding, follow the message shown in the form. If the problem persists, report the Baby Buddy and dashboard versions, how you installed the dashboard, the device and Baby Buddy time zones, and the short message shown. Please do not include API keys, notes, or a full log.
+
 ### Language selection
 
 Use the compact **FR / EN** selector in the dashboard header to change the interface language immediately. Views, cards, forms, buttons, charts, tooltips, dates, times, activity labels, and validation or error messages are translated together.
@@ -83,6 +91,14 @@ Si l’actualisation échoue, le dashboard conserve les données déjà chargée
 Si un enregistrement n’a pas pu être confirmé, vérifiez l’occurrence dans **Journée** ou consultez les minuteurs actifs avant de réessayer. Le dashboard ne renvoie jamais automatiquement une écriture dont le résultat est inconnu.
 
 Pour le diagnostic, la route authentifiée `/api/ready` vérifie que le Dashboard peut joindre l’API Baby Buddy et renvoie uniquement un état de disponibilité. `/healthz` indique si le processus du Dashboard fonctionne.
+
+### Vue Journée et horaires des repas
+
+Dans **Journée**, touchez la date pour ouvrir le calendrier et accéder directement à une journée passée. Les flèches avancent ou reculent d’un jour ; **Aujourd’hui** revient à la date du jour.
+
+Les horaires de repas se saisissent dans le fuseau local de votre appareil. Si vous modifiez seulement la fin ou la quantité, le dashboard ne touche pas à l’heure de début enregistrée, même si le formulaire n’affiche pas les secondes. Lors d’un changement d’heure, choisissez une autre heure si celle que vous saisissez n’existe pas ou se répète.
+
+Si Baby Buddy refuse un repas, suivez le message du formulaire. Si le problème persiste, indiquez les versions de Baby Buddy et du dashboard, le mode d’installation du dashboard, les fuseaux de l’appareil et de Baby Buddy et le court message affiché. N’incluez ni clé API, ni notes, ni journal complet.
 
 ### Choix de la langue
 

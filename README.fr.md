@@ -33,6 +33,7 @@ Mais je tiens surtout à adresser cent millions de mercis à [herveaurel/HomeAss
 ## Fonctionnalités
 
 - Onglets Aperçu, Croissance, Journée, Routine et Notes
+- Calendrier dans la vue Journée pour accéder directement à une date passée
 - Interface responsive pour ordinateur, tablette et mobile
 - Création, modification et suppression rapides des occurrences
 - Suivi des repas, sommeils, changes, tirages, temps sur le ventre, mesures et notes
@@ -43,6 +44,8 @@ Mais je tiens surtout à adresser cent millions de mercis à [herveaurel/HomeAss
 - Traduction des données Baby Buddy, dates, graphiques, formulaires et infobulles
 
 Le lait non bu est propre au dashboard et persiste dans `/data/milk-waste.json`. Il réduit la quantité réellement bue, sans créer de second repas Baby Buddy et sans provoquer une seconde déduction du stock.
+
+Consultez le [journal des modifications](baby-buddy-dashboard/CHANGELOG.md) pour les nouveautés et la [documentation de l’add-on](baby-buddy-dashboard/DOCS.md) pour les horaires de repas ou les enregistrements interrompus.
 
 ## Choix de la langue
 

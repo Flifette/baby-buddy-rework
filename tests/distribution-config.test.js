@@ -159,7 +159,6 @@ test("Baby Buddy requirements clearly distinguish the add-on from HAOS examples"
   const addonReadme = await read("baby-buddy-dashboard/README.md");
   const addonDocs = await read("baby-buddy-dashboard/DOCS.md");
   const examples = await read("examples/home-assistant/README.md");
-  const addonConfig = await read("baby-buddy-dashboard/config.yaml");
 
   assert.match(readme, /working Baby Buddy instance is required/);
   assert.match(readme, /integration is optional for the Dashboard add-on/i);
@@ -170,5 +169,14 @@ test("Baby Buddy requirements clearly distinguish the add-on from HAOS examples"
   assert.match(addonDocs, /ne remplace pas Baby Buddy/);
   assert.match(examples, /require both a working Baby Buddy instance/);
   assert.match(examples, /nécessitent une instance Baby Buddy fonctionnelle/);
-  assert.match(addonConfig, /version:\s*"1\.6\.1"/);
+});
+
+test("the add-on version matches the latest version in the changelog", async () => {
+  const config = await read("baby-buddy-dashboard/config.yaml");
+  const changelog = await read("baby-buddy-dashboard/CHANGELOG.md");
+  const version = /^version: "(\d+\.\d+\.\d+(?:-[\w.-]+)?)"$/m.exec(config)?.[1];
+  const latest = /^# (\d+\.\d+\.\d+(?:-[\w.-]+)?)$/m.exec(changelog)?.[1];
+
+  assert.ok(version, "the add-on needs a version");
+  assert.equal(latest, version);
 });
