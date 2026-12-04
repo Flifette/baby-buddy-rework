@@ -6,6 +6,17 @@ import { feedingPatchPayload, shiftFeedingEndWithStart } from "../baby-buddy-das
 import { localDatetimeToApi } from "../baby-buddy-dashboard/frontend/src/utils/datetime.js";
 import { isPumpingPeriodValid, parsePumpingNote, pumpingPatchPayload } from "../baby-buddy-dashboard/frontend/src/utils/pumping.js";
 
+function inUtc(assertions) {
+  const previous = process.env.TZ;
+  process.env.TZ = "UTC";
+  try {
+    assertions();
+  } finally {
+    if (previous == null) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+}
+
 test("le stock actuel reste cumulatif indépendamment de la période affichée", () => {
   const pumping = [{ amount: 100 }, { amount: 80 }, { amount: 58 }];
   const feedings = [
@@ -39,8 +50,11 @@ test("modifier uniquement une quantité envoie un PATCH minimal", () => {
   }), { amount: 70 });
 });
 
-test("une modification des heures continue à être transmise explicitement", () => {
-  const entry = { type: "breast milk", method: "bottle", amount: 60, notes: "" };
+test("une modification des heures continue à être transmise explicitement", () => inUtc(() => {
+  const entry = {
+    type: "breast milk", method: "bottle", amount: 60, notes: "",
+    start: "2026-08-25T14:00:34.120Z", end: "2026-08-25T14:20:14.765Z",
+  };
   const patch = feedingPatchPayload(entry, {
     type: "breast milk",
     method: "bottle",
@@ -52,10 +66,10 @@ test("une modification des heures continue à être transmise explicitement", ()
     notes: "",
   });
 
-  assert.deepEqual(patch, { start: localDatetimeToApi("2026-08-25T14:01") });
-});
+  assert.deepEqual(patch, { start: "2026-08-25T14:01:00.000Z" });
+}));
 
-test("déplacer le début d’un repas conserve sa durée", () => {
+test("déplacer le début d’un repas conserve sa durée", () => inUtc(() => {
   const end = shiftFeedingEndWithStart(
     "2026-08-27T15:00",
     "2026-08-27T15:15",
@@ -78,10 +92,10 @@ test("déplacer le début d’un repas conserve sa durée", () => {
     originalEnd: "2026-08-27T15:15",
     notes: "",
   }), {
-    start: localDatetimeToApi("2026-08-27T13:00"),
-    end: localDatetimeToApi("2026-08-27T13:15"),
+    start: "2026-08-27T13:00:00.000Z",
+    end: "2026-08-27T13:15:00.000Z",
   });
-});
+}));
 
 test("modifier un tirage envoie un PATCH minimal avec des heures absolues", () => {
   const parsed = parsePumpingNote("Sein : Les deux seins");
@@ -138,7 +152,12 @@ test("tous les formulaires temporels envoient un instant absolu", () => {
 
   for (const file of files) {
     const source = readFileSync(new URL(file, sourceRoot), "utf8");
-    assert.match(source, /localDatetimeToApi/);
+    if (file.endsWith("/FeedingForm.jsx")) {
+      assert.match(source, /validateFeedingTiming\(entry, draft, timerId\)/);
+      assert.match(source, /Object\.assign\(data, timing\.dates\)/);
+    } else {
+      assert.match(source, /localDatetimeToApi/);
+    }
     assert.doesNotMatch(source, /\$\{(?:start|end|time|e\.target\.value)\}:00/);
   }
 });

@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormSelect, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
 import { colors } from "../../utils/colors";
 import { useUnits } from "../../utils/units";
 import { useLanguage } from "../../utils/i18n";
-import { apiErrorTranslationKey } from "../../utils/formValidation";
-import { feedingAmountForPayload, feedingPatchPayload, isDirectBreastfeeding, shiftFeedingEndWithStart } from "../../utils/feedings";
-import { localDatetimeToApi } from "../../utils/datetime";
+import { feedingApiErrorInfo } from "../../utils/formValidation";
+import {
+  feedingAmountForPayload, feedingPatchPayload, isDirectBreastfeeding, shiftFeedingEndExactly,
+  toFeedingLocalDatetime, validateFeedingTiming,
+} from "../../utils/feedings";
 
 const TYPES = [
   { value: "breast milk", key: "feeding.type.breastMilk" },
@@ -24,9 +26,42 @@ const METHODS = [
   { value: "self fed", key: "feeding.method.selfFed" },
 ];
 
-function toLocalDatetime(date) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const FIELD_LABELS = {
+  start: "common.start",
+  end: "common.end",
+  amount: "common.quantity",
+  type: "form.feeding.type",
+  method: "form.feeding.method",
+  child: "form.feeding.diagnostics.child",
+  timer: "form.feeding.diagnostics.timer",
+};
+
+function FeedingDiagnostics({ issue, t }) {
+  const [copyStatus, setCopyStatus] = useState(null);
+  const prefix = "form.feeding.diagnostics.";
+  const fields = issue.fields.filter((field) => Object.hasOwn(FIELD_LABELS, field));
+  const lines = [
+    t(prefix + "reason") + ": " + issue.key.split(".").at(-1),
+    ...(issue.status ? [t(prefix + "status") + ": " + issue.status] : []),
+    ...(fields.length ? [t(prefix + "fields") + ": " + fields.map((field) => t(FIELD_LABELS[field])).join(", ")] : []),
+  ];
+  const diagnostic = lines.join("\n");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(diagnostic);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("copyUnavailable");
+    }
+  };
+  return (
+    <details style={{ margin: "-4px 0 14px", color: "var(--text-muted)", fontSize: 13 }}>
+      <summary style={{ cursor: "pointer" }}>{t(prefix + "title")}</summary>
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text" }}>{diagnostic}</pre>
+      <button type="button" className="toggle-btn" onClick={copy}>{t(prefix + "copy")}</button>
+      {copyStatus && <p role="status">{t(prefix + copyStatus)}</p>}
+    </details>
+  );
 }
 
 export default function FeedingForm({ childId, timerId, entry, onDone, onClose }) {
@@ -35,28 +70,39 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
   const typeOptions = TYPES.map((option) => ({ ...option, label: t(option.key) }));
   const methodOptions = METHODS.map((option) => ({ ...option, label: t(option.key) }));
   const isEdit = !!entry;
-  const now = new Date();
-  const fifteenMinsAgo = new Date(now.getTime() - 15 * 60 * 1000);
   const [type, setType] = useState(entry?.type || "breast milk");
   const [method, setMethod] = useState(entry?.method || "bottle");
   const [amount, setAmount] = useState(entry?.amount != null ? String(entry.amount) : "");
-  const originalStart = entry?.start ? toLocalDatetime(new Date(entry.start)) : toLocalDatetime(fifteenMinsAgo);
-  const originalEnd = entry?.end ? toLocalDatetime(new Date(entry.end)) : toLocalDatetime(now);
+  const [{ originalStart, originalEnd }] = useState(() => {
+    const now = new Date();
+    return {
+      originalStart: toFeedingLocalDatetime(entry?.start ? new Date(entry.start) : new Date(now.getTime() - 15 * 60 * 1000)),
+      originalEnd: toFeedingLocalDatetime(entry?.end ? new Date(entry.end) : now),
+    };
+  });
   const [start, setStart] = useState(originalStart);
   const [end, setEnd] = useState(originalEnd);
+  const [shiftedEnd, setShiftedEnd] = useState(null);
   const [notes, setNotes] = useState(entry?.notes || "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [issue, setIssue] = useState(null);
+  const errorId = useId();
+  const clearIssue = () => setIssue(null);
+  const fieldError = (field) => issue?.fields.includes(field) ? {
+    "aria-invalid": true,
+    "aria-describedby": errorId,
+    style: { boxShadow: "inset 0 0 0 1px #EF4444" },
+  } : {};
   const directBreastfeeding = isDirectBreastfeeding(method);
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearIssue();
     setSaving(true);
     try {
       await api.deleteFeeding(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setIssue(feedingApiErrorInfo(requestError));
       setSaving(false);
     }
   };
@@ -64,17 +110,17 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
-    setError("");
-    if (!timerId && new Date(end) <= new Date(start)) {
-      setError(t("form.error.endBeforeStart"));
+    clearIssue();
+    const draft = { type, method, amount, start, end, notes, originalStart, originalEnd, shiftedEnd };
+    const timing = validateFeedingTiming(entry, draft, timerId);
+    if (timing.error) {
+      setIssue({ key: timing.error, fields: timing.field ? [timing.field] : [], status: null });
       return;
     }
     setSaving(true);
     try {
       if (isEdit) {
-        const data = feedingPatchPayload(entry, {
-          type, method, amount, start, end, notes, originalStart, originalEnd,
-        });
+        const data = feedingPatchPayload(entry, draft, timing);
         if (Object.keys(data).length > 0) await api.updateFeeding(entry.id, data);
       } else {
         const data = { type, method, amount: feedingAmountForPayload(method, amount) };
@@ -83,14 +129,13 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
         if (timerId) {
           data.timer = timerId;
         } else {
-          data.start = localDatetimeToApi(start);
-          data.end = localDatetimeToApi(end);
+          Object.assign(data, timing.dates);
         }
         await api.createFeeding(data);
       }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setIssue(feedingApiErrorInfo(requestError));
       setSaving(false);
     }
   };
@@ -99,14 +144,14 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
     <Modal title={t(isEdit ? "form.feeding.edit" : "form.feeding.add")} onClose={onClose} busy={saving}>
       <form onSubmit={handleSubmit}>
         <FormField label={t("form.feeding.type")}>
-          <FormSelect options={typeOptions} value={type} onChange={(e) => { setType(e.target.value); setError(""); }} />
+          <FormSelect options={typeOptions} value={type} {...fieldError("type")} onChange={(e) => { setType(e.target.value); clearIssue(); }} />
         </FormField>
         <FormField label={t("form.feeding.method")}>
-          <FormSelect options={methodOptions} value={method} onChange={(e) => {
+          <FormSelect options={methodOptions} value={method} {...fieldError("method")} onChange={(e) => {
             const nextMethod = e.target.value;
             setMethod(nextMethod);
             if (isDirectBreastfeeding(nextMethod)) setAmount("");
-            setError("");
+            clearIssue();
           }} />
         </FormField>
         {directBreastfeeding ? (
@@ -115,7 +160,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
           </div>
         ) : (
           <FormField label={`${t("common.quantity")} (${units.volume})`}>
-            <FormInput type="number" value={amount} onChange={(e) => { setAmount(e.target.value); setError(""); }} min="1" step="1" required />
+            <FormInput type="number" value={amount} {...fieldError("amount")} onChange={(e) => { setAmount(e.target.value); clearIssue(); }} min="1" step="1" required />
           </FormField>
         )}
         {(isEdit || !timerId) && (
@@ -124,11 +169,16 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
               <FormInput
                 type="datetime-local"
                 value={start}
+                {...fieldError("start")}
                 onChange={(e) => {
                   const nextStart = e.target.value;
                   setStart(nextStart);
-                  if (isEdit) setEnd(shiftFeedingEndWithStart(originalStart, originalEnd, nextStart));
-                  setError("");
+                  if (isEdit) {
+                    const shifted = nextStart === originalStart ? null : shiftFeedingEndExactly(entry, nextStart);
+                    setShiftedEnd(shifted);
+                    if (shifted || nextStart === originalStart) setEnd(shifted?.local ?? originalEnd);
+                  }
+                  clearIssue();
                 }}
                 required
               />
@@ -137,7 +187,8 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
               <FormInput
                 type="datetime-local"
                 value={end}
-                onChange={(e) => { setEnd(e.target.value); setError(""); }}
+                {...fieldError("end")}
+                onChange={(e) => { setEnd(e.target.value); setShiftedEnd(null); clearIssue(); }}
                 required
               />
             </FormField>
@@ -147,11 +198,12 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
           <FormInput
             type="text"
             value={notes}
-            onChange={(e) => { setNotes(e.target.value); setError(""); }}
+            onChange={(e) => { setNotes(e.target.value); clearIssue(); }}
             placeholder={t("common.optional")}
           />
         </FormField>
-        <FormError>{error}</FormError>
+        {issue && <div id={errorId}><FormError>{t(issue.key)}</FormError></div>}
+        {issue && (issue.status || issue.fields.length > 0) && <FeedingDiagnostics issue={issue} t={t} />}
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving}>
           {saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving} onConfirm={remove} />}</div>

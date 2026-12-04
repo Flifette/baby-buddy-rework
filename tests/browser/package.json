@@ -2,7 +2,7 @@
   "name": "baby-buddy-browser-tests",
   "private": true,
   "scripts": {
-    "test": "node --test reliability.test.mjs"
+    "test": "node --test"
   },
   "devDependencies": {
     "playwright": "1.62.1"
