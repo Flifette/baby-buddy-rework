@@ -1,5 +1,25 @@
 # Changelog
 
+# 1.7.3
+
+## Français
+
+- Modifier une note, une mesure ou une quantité ne réécrit plus les autres champs. Les horaires non modifiés gardent leurs secondes, et les notes facultatives peuvent être effacées.
+- Deux appareils peuvent corriger des champs différents d’une occurrence de lait non bu sans se réécrire mutuellement. Un stock non chargé s’affiche comme indisponible plutôt qu’à zéro.
+- Les sommeils à cheval sur minuit sont répartis entre les jours concernés. Les dates de poids et de taille ne reculent plus d’un jour selon le fuseau. La journée distingue le lait proposé du lait bu, et les solides ne gonflent plus les totaux de lait.
+- Les détails techniques des formulaires sont copiables et incluent la version du dashboard, sans reprendre les notes, les identifiants ni les horaires exacts.
+- Les graphiques tiennent sur un écran de 320 px. Les occurrences éditables et les dialogues se pilotent au clavier ; l’abandon d’un minuteur demande une confirmation.
+- Le guide Home Assistant corrige l’authentification du capteur et garde les informations du minuteur jusqu’à vérification de l’enregistrement.
+
+## English
+
+- Editing a note, measurement or amount no longer rewrites unrelated fields. Unchanged times retain their seconds, and optional notes can be cleared.
+- Editing separate fields of the same uneaten-milk entry from two devices no longer overwrites the other change. Stock that has not loaded is shown as unavailable, not zero.
+- Sleep that crosses midnight is split between calendar days. Weight and height dates no longer slip back a day in some time zones. Day view distinguishes offered milk from consumed milk, and solid meals no longer inflate milk totals.
+- Copyable form diagnostics include the dashboard version without sharing notes, identifiers or exact times.
+- Charts fit 320 px screens. Editable entries and dialogs support keyboard use; discarding a timer requires confirmation.
+- The Home Assistant guide fixes sensor authentication and keeps the timer details until its entry has been verified.
+
 # 1.7.2
 
 ## Français

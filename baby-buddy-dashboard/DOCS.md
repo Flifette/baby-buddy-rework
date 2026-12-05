@@ -6,14 +6,14 @@
 
 ### Requirements
 
-Baby Buddy Dashboard Rework does not replace Baby Buddy. Before installing this add-on, you need a working Baby Buddy instance reachable from Home Assistant, together with its URL and an API key.
+This add-on runs on Home Assistant OS with Home Assistant Core 2026.4.0 or newer. It does not replace Baby Buddy. To display your own records, you need a working Baby Buddy instance reachable from Home Assistant, its base URL and its API key.
 
 The separate community Home Assistant Baby Buddy integration is **not required** for this Dashboard add-on, which communicates directly with the Baby Buddy API. It is required only if you also want to use the example Lovelace cards, helpers, and HAOS scripts provided in the repository.
 
 ### Connection
 
-- **Baby Buddy URL**: full URL of the instance, reachable from Home Assistant.
-- **API key**: token available in the Baby Buddy account settings.
+- **Baby Buddy URL**: base URL reachable from the add-on, including `http://` or `https://`, without `/api` at the end. A local hostname or address works if the add-on can reach it. `localhost` points to the add-on itself, not another app or machine.
+- **API key**: the token from your Baby Buddy account settings. Paste just the key here, without the `Token ` prefix used by the separate Lovelace REST sensor example.
 - **Refresh interval**: delay between refreshes, from 5 to 300 seconds.
 - **Demo mode**: fictional data without a Baby Buddy connection.
 - **Unit system**: metric or imperial labels.
@@ -34,7 +34,7 @@ In **Day**, tap the date to open the calendar and jump directly to a past day. U
 
 Feeding times are entered in your device’s local time. If you edit only the end time or the amount, the dashboard leaves the original start time untouched, including seconds not shown in the form. When the clocks change, choose a different time if the one entered is skipped or occurs twice.
 
-If a feeding won’t save, open **Technical details** under the error and use **Copy details**. This tells us what you were trying to do, whether the form reached the request stage, and the browser’s UTC offsets for the relevant times when available. It doesn’t include the dates, notes, or raw server response. If the problem persists, share those details along with the Baby Buddy and dashboard versions. Please don’t include API keys or full logs.
+If an error offers **Technical details**, open it and use **Copy details**. This can help with feedings, sleep, pumping, tummy time and diaper changes. The report tells us which action failed and whether the form reached the request stage. For feeding times it can include the browser’s UTC offsets, not the actual times. The report leaves out dates, notes and raw server responses. Review the copied text before sharing it with your Baby Buddy and dashboard versions. Please don’t include API keys or full logs.
 
 ### Language selection
 
@@ -78,14 +78,14 @@ Include the add-on data in your Home Assistant backups. Never publish your API k
 
 ### Prérequis
 
-Baby Buddy Dashboard Rework ne remplace pas Baby Buddy. Avant d’installer cet add-on, vous devez disposer d’une instance Baby Buddy fonctionnelle et joignable depuis Home Assistant, ainsi que de son URL et d’une clé API.
+Cet add-on s’installe sur Home Assistant OS avec Home Assistant Core 2026.4.0 ou plus récent. Il ne remplace pas Baby Buddy. Pour afficher vos relevés, il faut une instance Baby Buddy fonctionnelle et joignable depuis Home Assistant, son URL de base et sa clé API.
 
 L’intégration communautaire Home Assistant Baby Buddy séparée n’est **pas obligatoire** pour cet add-on Dashboard, qui communique directement avec l’API Baby Buddy. Elle devient obligatoire uniquement si vous souhaitez également utiliser les exemples de cartes Lovelace, helpers et scripts HAOS fournis dans le dépôt.
 
 ### Connexion
 
-- **URL de Baby Buddy** : URL complète de l’instance, joignable depuis Home Assistant.
-- **Clé API** : jeton disponible dans les réglages du compte Baby Buddy.
+- **URL de Baby Buddy** : URL de base joignable depuis l’add-on, avec `http://` ou `https://`, sans `/api` à la fin. Un nom ou une adresse locale convient si l’add-on peut y accéder. `localhost` désigne l’add-on lui-même, pas une autre application ou machine.
+- **Clé API** : jeton disponible dans les réglages du compte Baby Buddy. Collez uniquement la clé, sans le préfixe `Token ` utilisé dans l’exemple de capteur REST Lovelace séparé.
 - **Intervalle d’actualisation** : délai entre deux actualisations, de 5 à 300 secondes.
 - **Mode démonstration** : données fictives sans connexion à Baby Buddy.
 - **Système d’unités** : libellés métriques ou impériaux.
@@ -106,7 +106,7 @@ Dans **Journée**, touchez la date pour ouvrir le calendrier et accéder directe
 
 Les horaires de repas se saisissent dans le fuseau local de votre appareil. Si vous modifiez seulement la fin ou la quantité, le dashboard ne touche pas à l’heure de début enregistrée, même si le formulaire n’affiche pas les secondes. Lors d’un changement d’heure, choisissez une autre heure si celle que vous saisissez n’existe pas ou se répète.
 
-Si un repas ne s’enregistre pas, ouvrez **Détails techniques** sous le message, puis **Copier les détails**. Le bloc indique l’action, l’étape à laquelle ça a bloqué et, quand ils sont connus, les décalages du navigateur par rapport à UTC. Il ne contient ni dates, ni notes, ni réponse brute du serveur. Si le problème persiste, joignez ce bloc et les versions de Baby Buddy et du dashboard. Ne partagez pas de clé API ni de journal complet.
+Si une erreur propose **Détails techniques**, ouvrez-les puis utilisez **Copier les détails**. Cela peut aider pour les repas, les sommeils, les tirages, le temps sur le ventre et les changes. Le rapport indique l’action tentée et si le formulaire a atteint l’étape de la requête. Pour les horaires d’un repas, il peut indiquer les décalages UTC du navigateur sans inclure les heures elles-mêmes. Il ne contient ni dates, ni notes, ni réponse brute du serveur. Relisez le texte copié avant de le partager avec les versions de Baby Buddy et du dashboard. N’incluez pas de clé API ni de journaux complets.
 
 ### Choix de la langue
 

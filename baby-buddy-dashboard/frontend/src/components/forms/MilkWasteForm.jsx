@@ -1,12 +1,14 @@
 import { useEffect, useId, useState } from "react";
 import { api } from "../../api";
 import Modal, { DeleteIconButton, FormButton, FormError, FormField, FormInput, FormSelect } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 import { dataScope, readAllPages } from "../../utils/babyDataRefresh";
 import { colors } from "../../utils/colors";
 import { localDateFromKey, localDateKey } from "../../utils/formatters";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
-import { localDatetimeToApi } from "../../utils/datetime";
+import { resolveActivityDatetime } from "../../utils/activityEditing";
+import { milkWastePatchPayload } from "../../utils/milkWastePayload";
 import { formatVolume } from "../../utils/units";
 
 const LEGACY_LINK = "legacy";
@@ -22,20 +24,25 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
   const { locale, t } = useLanguage();
   const bottleHelpId = useId();
   const selectedChild = entry?.child?.id ?? entry?.child ?? childId;
-  const [amount, setAmount] = useState(entry?.amount != null ? String(entry.amount) : "");
-  const [originalTime] = useState(() => localDateTime(entry?.time ? new Date(entry.time) : new Date()));
+  const [original] = useState(() => ({
+    amount: entry?.amount != null ? String(entry.amount) : "",
+    time: localDateTime(entry?.time ? new Date(entry.time) : new Date()),
+    link: entry?.id && !Object.hasOwn(entry, "feeding_id") ? LEGACY_LINK : String(entry?.feeding_id ?? ""),
+    note: entry?.note || "",
+  }));
+  const { time: originalTime, link: originalLink } = original;
+  const [amount, setAmount] = useState(original.amount);
   const [time, setTime] = useState(originalTime);
-  const [originalLink] = useState(() => entry?.id && !Object.hasOwn(entry, "feeding_id")
-    ? LEGACY_LINK
-    : String(entry?.feeding_id ?? ""));
   const [link, setLink] = useState(originalLink);
   const [bottles, setBottles] = useState(null);
-  const [note, setNote] = useState(entry?.note || "");
+  const [note, setNote] = useState(original.note);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const clearError = () => setFailure(null);
 
   // Keep the actual time on edits that only change the amount, note or link.
-  const effectiveTime = entry?.time && time === originalTime ? entry.time : localDatetimeToApi(time);
+  const selectedTime = entry?.time && time === originalTime ? { value: entry.time } : resolveActivityDatetime(time, "time");
+  const effectiveTime = selectedTime.value;
   const wasteTime = Date.parse(effectiveTime);
   const day = Number.isFinite(wasteTime) ? localDateKey(effectiveTime) : "";
   const bottleScope = selectedChild && day ? String(selectedChild) + ":" + day : null;
@@ -95,36 +102,44 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
   const submit = async (event) => {
     event.preventDefault();
     if (saving) return;
-    setError("");
+    clearError();
+    const operation = entry?.id ? "edit" : "create";
+    if (selectedTime.error) {
+      setFailure({ error: selectedTime.error, fields: [selectedTime.field], operation });
+      return;
+    }
     const updateLink = !entry?.id || link !== originalLink;
     if (updateLink && link !== "" && !linkedCandidate) {
-      setError(t("form.milkWaste.selectedBottleUnavailable"));
+      setFailure({ error: "form.milkWaste.selectedBottleUnavailable", fields: ["feeding_id"], operation });
       return;
     }
     setSaving(true);
-    const data = { child: selectedChild, amount: Number(amount), time: effectiveTime, note: note.trim() };
-    // Omit unchanged links (including absent legacy keys) so an unrelated edit
-    // does not change how an older record is counted or revalidate a stale ID.
-    if (updateLink) data.feeding_id = link === "" ? null : Number(link);
     try {
-      if (entry?.id) await api.updateMilkWaste(entry.id, data);
-      else await api.createMilkWaste(data);
+      if (entry?.id) {
+        const patch = milkWastePatchPayload(original, { amount, time, effectiveTime, note, link });
+        if (Object.keys(patch).length) await api.updateMilkWaste(entry.id, patch);
+      } else {
+        await api.createMilkWaste({
+          child: selectedChild, amount: Number(amount), time: effectiveTime, note: note.trim(),
+          feeding_id: link === "" ? null : Number(link),
+        });
+      }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation });
       setSaving(false);
     }
   };
 
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearError();
     setSaving(true);
     try {
       await api.deleteMilkWaste(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation: "delete" });
       setSaving(false);
     }
   };
@@ -133,23 +148,24 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
     <Modal title={t(entry ? "form.milkWaste.edit" : "form.milkWaste.add")} onClose={onClose} busy={saving}>
       <form onSubmit={submit}>
         <FormField label={t("form.milkWaste.amount")}>
-          <FormInput type="number" min="1" max="5000" step="1" value={amount} onChange={(event) => { setAmount(event.target.value); setError(""); }} required autoFocus />
+          <FormInput type="number" min="1" max="5000" step="1" value={amount} onChange={(event) => { setAmount(event.target.value); clearError(); }} required autoFocus />
         </FormField>
         <FormField label={t("common.dateTime")}>
-          <FormInput type="datetime-local" value={time} onChange={(event) => { setTime(event.target.value); setError(""); }} required />
+          <FormInput type="datetime-local" value={time} onChange={(event) => { setTime(event.target.value); clearError(); }} required />
         </FormField>
         <FormField label={t("form.milkWaste.bottle")}>
           <FormSelect options={choices} value={link}
             aria-label={t("form.milkWaste.bottle")} aria-describedby={bottleHelpId}
-            onChange={(event) => { setLink(event.target.value); setError(""); }} />
+            onChange={(event) => { setLink(event.target.value); clearError(); }} />
           <div id={bottleHelpId} role="status" style={{ marginTop: 6, color: "var(--text-muted)", fontSize: 12, lineHeight: 1.4 }}>
             {t(bottleHelp)}
           </div>
         </FormField>
         <FormField label={t("common.note")}>
-          <FormInput value={note} onChange={(event) => { setNote(event.target.value); setError(""); }} placeholder={t("form.milkWaste.placeholder")} maxLength={500} />
+          <FormInput value={note} onChange={(event) => { setNote(event.target.value); clearError(); }} placeholder={t("form.milkWaste.placeholder")} maxLength={500} />
         </FormField>
-        <FormError>{error}</FormError>
+        <FormError>{failure && t(typeof failure.error === "string" ? failure.error : apiErrorTranslationKey(failure.error))}</FormError>
+        <FormDiagnostics error={failure?.error} fields={failure?.fields} operation={failure?.operation} activity="milkWaste" />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
           <div style={{ flex: 1 }}>
             <FormButton color={colors.milkWaste} disabled={saving}>

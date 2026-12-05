@@ -116,7 +116,7 @@ test("Total réutilise les relevés complets pour le stock et les autres périod
   assert.ok(week.reads.some(section => section.key === "stock"));
 });
 
-test("Aperçu et Croissance gardent les restes liés hors période pour les repas sans les afficher comme mouvements", async () => {
+test("Aperçu, Croissance et Journée gardent les restes liés hors période sans les afficher comme mouvements", async () => {
   const now = new Date(2026, 11, 5, 23, 58);
   const today = { id: 1, child: 7, time: now.toISOString(), amount: 5 };
   const nextDay = {
@@ -131,10 +131,9 @@ test("Aperçu et Croissance gardent les restes liés hors période pour les repa
   };
   const wasteSection = (tab) => createSectionReads(mock, 7, "day", tab, "2026-12-05", now).reads
     .find((section) => section.key === "milkWaste");
-  for (const tab of ["overview", "growth"]) {
+  for (const tab of ["overview", "growth", "day"]) {
     assert.deepEqual(await wasteSection(tab).read(), { milkWaste: [today], milkWasteHistory: [today, nextDay] });
   }
-  assert.deepEqual(await wasteSection("day").read(), { milkWaste: [today] });
   assert.deepEqual(readsSeen, Array(3).fill({ child: 7, limit: 500, offset: 0 }));
 });
 

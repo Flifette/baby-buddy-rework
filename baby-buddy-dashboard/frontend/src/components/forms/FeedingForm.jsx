@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormSelect, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 import { colors } from "../../utils/colors";
 import { useUnits } from "../../utils/units";
 import { useLanguage } from "../../utils/i18n";
@@ -26,49 +27,6 @@ const METHODS = [
   { value: "parent fed", key: "feeding.method.parentFed" },
   { value: "self fed", key: "feeding.method.selfFed" },
 ];
-
-const FIELD_LABELS = {
-  start: "common.start",
-  end: "common.end",
-  amount: "common.quantity",
-  type: "form.feeding.type",
-  method: "form.feeding.method",
-  child: "form.feeding.diagnostics.child",
-  timer: "form.feeding.diagnostics.timer",
-};
-
-function FeedingDiagnostics({ issue, t }) {
-  const [copyStatus, setCopyStatus] = useState(null);
-  const prefix = "form.feeding.diagnostics.";
-  const fields = issue.fields.filter((field) => Object.hasOwn(FIELD_LABELS, field));
-  const { operation, stage, offsets } = issue.diagnostic;
-  const lines = [
-    t(prefix + "reason") + ": " + issue.key.split(".").at(-1),
-    ...(issue.status ? [t(prefix + "status") + ": " + issue.status] : []),
-    ...(fields.length ? [t(prefix + "fields") + ": " + fields.map((field) => t(FIELD_LABELS[field])).join(", ")] : []),
-    `${t(prefix + "operation")}: ${t(prefix + "operation." + operation)}`,
-    `${t(prefix + "stage")}: ${t(prefix + "stage." + stage)}`,
-    ...offsets.map(({ field, offset, source }) =>
-      `${t(prefix + "offset")} (${t(FIELD_LABELS[field])}, ${t(prefix + source)}): ${offset}`),
-  ];
-  const diagnostic = lines.join("\n");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(diagnostic);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("copyUnavailable");
-    }
-  };
-  return (
-    <details style={{ margin: "-4px 0 14px", color: "var(--text-muted)", fontSize: 13 }}>
-      <summary style={{ cursor: "pointer" }}>{t(prefix + "title")}</summary>
-      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text" }}>{diagnostic}</pre>
-      <button type="button" className="toggle-btn" onClick={copy}>{t(prefix + "copy")}</button>
-      {copyStatus && <p role="status">{t(prefix + copyStatus)}</p>}
-    </details>
-  );
-}
 
 export default function FeedingForm({ childId, timerId, entry, onDone, onClose }) {
   const units = useUnits();
@@ -174,7 +132,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
             {t("form.feeding.directBreastfeedingHint")}
           </div>
         ) : (
-          <FormField label={`${t("common.quantity")} (${units.volume})`}>
+          <FormField label={type === "solid food" ? t("common.quantity") : `${t("common.quantity")} (${units.volume})`}>
             <FormInput type="number" value={amount} {...fieldError("amount")} onChange={(e) => { setAmount(e.target.value); clearIssue(); }} min="1" step="1" required />
           </FormField>
         )}
@@ -218,7 +176,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
           />
         </FormField>
         {issue && <div id={errorId}><FormError>{t(issue.key)}</FormError></div>}
-        {issue && <FeedingDiagnostics issue={issue} t={t} />}
+        <FormDiagnostics details={issue} activity="feeding" />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving}>
           {saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving} onConfirm={remove} />}</div>

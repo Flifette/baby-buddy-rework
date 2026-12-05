@@ -1,5 +1,6 @@
 import { localeFor, translate } from "./i18nCore.js";
 import { isDirectBreastfeeding, measurableFeedingAmount } from "./feedings.js";
+import { isLiquidFeeding } from "./displayUnitPreferences.js";
 
 export function localDateKey(value) {
   const date = value instanceof Date ? value : new Date(value);
@@ -13,6 +14,20 @@ export function localDateFromKey(value) {
   const [, year, month, day] = match.map(Number);
   const date = new Date(year, month - 1, day, 12);
   return localDateKey(date) === value ? date : null;
+}
+
+export function localDayWindow(key) {
+  const date = localDateFromKey(key);
+  if (!date) return null;
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
+export function growthMeasurementDate(value) {
+  if (!value) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? localDateFromKey(value) : new Date(value);
+  return date && Number.isFinite(date.getTime()) ? date : null;
 }
 
 export function getAge(birthDate, language = "fr") {
@@ -59,19 +74,89 @@ export function formatTime(dateStr, language = "fr") {
 
 export function parseDuration(durationStr) {
   if (!durationStr) return 0;
-  const parts = durationStr.split(":").map(Number);
-  if (parts.length === 3) return parts[0] + parts[1] / 60 + parts[2] / 3600;
-  if (parts.length === 2) return parts[0] + parts[1] / 60;
-  return parts[0];
+  if (typeof durationStr !== "string") return NaN;
+  const duration = /^(?:(\d+) )?(\d+)(?::([0-5]?\d)(?::([0-5]?\d(?:\.\d+)?))?)?$/.exec(durationStr);
+  if (!duration) return NaN;
+  const [, days = 0, hours, minutes = 0, seconds = 0] = duration;
+  return Number(days) * 24 + Number(hours) + Number(minutes) / 60 + Number(seconds) / 3600;
+}
+
+export function formatDurationHours(hours, language = "fr") {
+  if (!Number.isFinite(hours) || hours < 0) return "—";
+  const totalMinutes = Math.round(hours * 60);
+  if (totalMinutes < 60) return `${totalMinutes} ${translate("unit.minuteShort", {}, language)}`;
+  const wholeHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${wholeHours} ${translate("unit.hourShort", {}, language)}${minutes ? ` ${minutes} ${translate("unit.minuteShort", {}, language)}` : ""}`;
 }
 
 export function formatDuration(durationStr, language = "fr") {
-  if (!durationStr) return "—";
-  const totalMinutes = Math.round(parseDuration(durationStr) * 60);
-  if (totalMinutes < 60) return `${totalMinutes} ${translate("unit.minuteShort", {}, language)}`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${hours} ${translate("unit.hourShort", {}, language)}${minutes ? ` ${minutes} ${translate("unit.minuteShort", {}, language)}` : ""}`;
+  return durationStr ? formatDurationHours(parseDuration(durationStr), language) : "—";
+}
+
+export function liquidFeedingAmount(feeding) {
+  if (!isLiquidFeeding(feeding)) return 0;
+  const amount = measurableFeedingAmount(feeding);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+function measuredSleepInterval(entry) {
+  const start = Date.parse(entry.start);
+  if (!Number.isFinite(start)) return null;
+  const duration = entry.duration ? parseDuration(entry.duration) : NaN;
+  const end = entry.end ? Date.parse(entry.end) : start + duration * HOUR_MS;
+  return { start, end: Number.isFinite(end) && end >= start ? end : null };
+}
+
+// Clip display rows to the selected local day. Keep the unmodified API record
+// for editing and do not duplicate events ending exactly at midnight.
+export function sleepEntriesForDay(entries, key) {
+  const window = localDayWindow(key);
+  if (!window) return [];
+  return entries.flatMap((entry) => {
+    const interval = measuredSleepInterval(entry);
+    if (!interval) return [];
+    const { start, end } = interval;
+    if (end === null && start >= window.start && start < window.end) {
+      return [{ ...entry, _sleepHours: null, _originalEntry: entry }];
+    }
+    if (end === null || start >= window.end || end < window.start ||
+        (end === window.start && start < window.start)) return [];
+    const clippedStart = Math.max(start, window.start);
+    const clippedEnd = Math.min(end, window.end);
+    return [{
+      ...entry,
+      start: new Date(clippedStart).toISOString(),
+      end: new Date(clippedEnd).toISOString(),
+      _sleepHours: (clippedEnd - clippedStart) / HOUR_MS,
+      _originalEntry: entry,
+    }];
+  });
+}
+
+function sleepHoursByDay(entries, days) {
+  const keys = days?.map(day => day.dateStr);
+  const sums = new Map((keys || []).map(key => [key, 0]));
+  const first = keys?.length ? localDayWindow(keys[0]).start : -Infinity;
+  const last = keys?.length ? localDayWindow(keys.at(-1)).end : Infinity;
+  for (const entry of entries) {
+    const interval = measuredSleepInterval(entry);
+    if (!interval) continue;
+    const start = Math.max(interval.start, first);
+    const end = Math.min(interval.end ?? interval.start, last);
+    if (end <= start) continue;
+    let sliceStart = start;
+    while (sliceStart < end) {
+      const key = localDateKey(sliceStart);
+      const sliceEnd = Math.min(end, localDayWindow(key).end);
+      if (sliceEnd <= sliceStart) break;
+      sums.set(key, (sums.get(key) || 0) + (sliceEnd - sliceStart) / HOUR_MS);
+      sliceStart = sliceEnd;
+    }
+  }
+  return sums;
 }
 
 function positiveSafeId(value) {
@@ -187,12 +272,16 @@ export function toFeedingTimeline(feedings, volumeUnit = "mL", language = "fr", 
   const formatAmount = (amount, entry) => formatEntryVolume?.(amount, entry) ??
     (typeof volumeUnit === "function" ? volumeUnit(amount) : `${amount} ${volumeUnit}`);
   return feedings.map((f) => {
-    const amount = measurableFeedingAmount(f);
-    const hasAmount = !isDirectBreastfeeding(f) && (f.amount != null || f._originalAmount != null);
+    const amount = liquidFeedingAmount(f);
+    const hasAmount = isLiquidFeeding(f) && !isDirectBreastfeeding(f) && (f.amount != null || f._originalAmount != null);
+    const method = methodLabels[f.method] || f.method;
+    const type = typeLabels[f.type] || f.type;
+    const description = f.type === "solid food" && !isDirectBreastfeeding(f)
+      ? [type, method].filter(Boolean).join(" · ") : method || type || "";
     const wasteLabel = Number(f._milkWasteAmount || 0) > 0 ? ` · ${translate("feeding.wasteSuffix", { amount: formatAmount(f._milkWasteAmount, f) }, language)}` : "";
     return {
       time: formatTime(f.end || f.start, language),
-      label: `${hasAmount ? formatAmount(amount, f) : ""} ${methodLabels[f.method] || typeLabels[f.type] || f.method || f.type || ""}${wasteLabel}`.trim() || translate("activity.feeding", {}, language),
+      label: `${hasAmount ? formatAmount(amount, f) : ""} ${description}${wasteLabel}`.trim() || translate("activity.feeding", {}, language),
       detail: timeAgo(f.end || f.start, language),
       amount,
       type: f.type,
@@ -213,13 +302,19 @@ export function toDiaperTimeline(changes, language = "fr") {
 }
 
 export function toSleepBlocks(sleepEntries, language = "fr") {
-  return sleepEntries.map((s) => ({
-    start: formatTime(s.start, language),
-    end: s.end ? formatTime(s.end, language) : translate("common.ongoing", {}, language),
-    duration: parseDuration(s.duration),
-    nap: s.nap,
-    entry: s,
-  }));
+  return sleepEntries.map((s) => {
+    const interval = measuredSleepInterval(s);
+    const hours = Object.hasOwn(s, "_sleepHours") ? s._sleepHours
+      : interval?.end != null ? (interval.end - interval.start) / HOUR_MS : null;
+    return {
+      start: formatTime(s.start, language),
+      end: s.end ? formatTime(s.end, language) : translate("common.ongoing", {}, language),
+      duration: hours ?? 0,
+      knownDuration: hours != null,
+      nap: s.nap,
+      entry: s._originalEntry || s,
+    };
+  });
 }
 
 export function toNoteTimeline(notes, language = "fr") {
@@ -233,16 +328,17 @@ export function toNoteTimeline(notes, language = "fr") {
 
 export function toGrowthSeries(entries, valueKey, language = "fr") {
   return entries
-    .slice()
-    .sort((a, b) => new Date(a.date) - new Date(b.date))
-    .map((e) => ({
-      timestamp: new Date(e.date).getTime(),
-      date: new Date(e.date).toLocaleDateString(localeFor(language), {
+    .map(entry => ({ entry, date: growthMeasurementDate(entry.date) }))
+    .filter(item => item.date)
+    .sort((a, b) => a.date - b.date)
+    .map(({ entry, date }) => ({
+      timestamp: date.getTime(),
+      date: date.toLocaleDateString(localeFor(language), {
         month: "short",
         day: "numeric",
       }),
-      [valueKey]: parseFloat(e[valueKey]),
-      entry: e,
+      [valueKey]: parseFloat(entry[valueKey]),
+      entry,
     }));
 }
 
@@ -309,7 +405,12 @@ export function aggregateTummyByDay(entries) {
 export function aggregateByPeriod(entries, kind, period = "week", subtractEntries = [], language = "fr") {
   const days = { day: 1, week: 7, month: 30, halfyear: 183, year: 365 }[period] || 7;
   const source = Array.isArray(entries) ? entries : [];
+  if (kind === "sleep") {
+    return dailySleepTotals(source, period === "all" ? null : days, language, { trim: false })
+      .map(({ date: day, dateKey, hours }) => ({ day, dateKey, amount: 0, hours, minutes: 0 }));
+  }
   const subtractions = Array.isArray(subtractEntries) ? subtractEntries : [];
+  const amountOf = kind === "feeding" ? liquidFeedingAmount : measurableFeedingAmount;
   if (period === "all") {
     const totals = new Map();
     const totalFor = (entry) => {
@@ -320,7 +421,7 @@ export function aggregateByPeriod(entries, kind, period = "week", subtractEntrie
     for (const entry of source) {
       const total = totalFor(entry);
       const duration = parseDuration(entry.duration);
-      total.amount += measurableFeedingAmount(entry);
+      total.amount += amountOf(entry);
       total.hours += duration;
       total.minutes += duration * 60;
     }
@@ -335,7 +436,7 @@ export function aggregateByPeriod(entries, kind, period = "week", subtractEntrie
   }
   const result = getLastNDays(days, language);
   const sums = Object.fromEntries(result.map((d) => [d.dateStr, { amount: 0, hours: 0, minutes: 0 }]));
-  source.forEach((e) => { const key = entryDateStr(e.start || e.time || e.date); if (!sums[key]) return; sums[key].amount += measurableFeedingAmount(e); sums[key].hours += parseDuration(e.duration); sums[key].minutes += parseDuration(e.duration) * 60; });
+  source.forEach((e) => { const key = entryDateStr(e.start || e.time || e.date); if (!sums[key]) return; const duration = parseDuration(e.duration) || 0; sums[key].amount += amountOf(e); sums[key].hours += duration; sums[key].minutes += duration * 60; });
   subtractions.forEach((e) => { const key = entryDateStr(e.start || e.time || e.date); if (sums[key]) sums[key].amount -= Number(e.amount || 0); });
   return result.map((d) => ({ day: d.label, dateKey: d.dateStr, amount: Math.max(0, Math.round(sums[d.dateStr].amount)), hours: Math.round(sums[d.dateStr].hours * 10) / 10, minutes: Math.round(sums[d.dateStr].minutes) }));
 }
@@ -395,8 +496,9 @@ export function dailyFeedingGrowthTotals(entries, numDays = 30, language = "fr")
     const key = entryDateStr(entry.start || entry.time || entry.date);
     if (!key || !totals.has(key)) return;
     const current = totals.get(key);
-    current.amount += measurableFeedingAmount(entry);
+    current.amount += liquidFeedingAmount(entry);
     if (isDirectBreastfeeding(entry)) current.directCount += 1;
+    else if (entry.type === "solid food") current.solidCount += 1;
   };
 
   if (numDays == null) {
@@ -404,26 +506,28 @@ export function dailyFeedingGrowthTotals(entries, numDays = 30, language = "fr")
       .map((entry) => entryDateStr(entry.start || entry.time || entry.date))
       .filter(Boolean))]
       .sort();
-    const totals = new Map(keys.map((key) => [key, { amount: 0, directCount: 0 }]));
+    const totals = new Map(keys.map((key) => [key, { amount: 0, directCount: 0, solidCount: 0 }]));
     entries.forEach((entry) => addEntry(totals, entry));
     return [...totals.entries()].map(([key, values]) => ({
       date: new Date(`${key}T12:00:00`).toLocaleDateString(localeFor(language), { month: "short", day: "numeric" }),
       dateKey: key,
       amount: Math.max(0, Math.round(values.amount)),
       directCount: values.directCount,
+      solidCount: values.solidCount,
     }));
   }
 
   const days = getLastNDays(numDays, language);
-  const totals = new Map(days.map((day) => [day.dateStr, { amount: 0, directCount: 0 }]));
+  const totals = new Map(days.map((day) => [day.dateStr, { amount: 0, directCount: 0, solidCount: 0 }]));
   entries.forEach((entry) => addEntry(totals, entry));
   const result = days.map((day) => ({
     date: day.label,
     dateKey: day.dateStr,
     amount: Math.max(0, Math.round(totals.get(day.dateStr).amount)),
     directCount: totals.get(day.dateStr).directCount,
+    solidCount: totals.get(day.dateStr).solidCount,
   }));
-  const firstActivity = result.findIndex((day) => day.amount > 0 || day.directCount > 0);
+  const firstActivity = result.findIndex((day) => day.amount > 0 || day.directCount > 0 || day.solidCount > 0);
   return firstActivity > 0 ? result.slice(firstActivity) : result;
 }
 
@@ -457,31 +561,21 @@ export function getEntriesForDateKey(entries, targetDateKey, dateField = "start"
   );
 }
 
-export function dailySleepTotals(entries, numDays = 30, language = "fr") {
-  if (numDays == null) {
-    const sums = new Map();
-    entries.forEach((entry) => {
-      const key = entryDateStr(entry.start);
-      sums.set(key, (sums.get(key) || 0) + parseDuration(entry.duration));
-    });
-    return [...sums.entries()]
+export function dailySleepTotals(entries, numDays = 30, language = "fr", { trim = true } = {}) {
+  const days = numDays == null ? null : getLastNDays(numDays, language);
+  const sums = sleepHoursByDay(entries, days);
+  if (!days) {
+    return [...sums]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, hours]) => ({
         date: new Date(`${key}T12:00:00`).toLocaleDateString(localeFor(language), { month: "short", day: "numeric" }),
         dateKey: key,
-        hours: Math.round(hours * 10) / 10,
+        hours,
       }));
   }
-  const days = getLastNDays(numDays, language);
-  const sums = {};
-  days.forEach((d) => (sums[d.dateStr] = 0));
-  entries.forEach((e) => {
-    const key = entryDateStr(e.start);
-    if (key in sums) sums[key] += parseDuration(e.duration);
-  });
-  const result = days.map((d) => ({ date: d.label, dateKey: d.dateStr, hours: Math.round(sums[d.dateStr] * 10) / 10 }));
+  const result = days.map((d) => ({ date: d.label, dateKey: d.dateStr, hours: sums.get(d.dateStr) || 0 }));
   const firstNonZero = result.findIndex((d) => d.hours > 0);
-  return firstNonZero > 0 ? result.slice(firstNonZero) : result;
+  return trim && firstNonZero > 0 ? result.slice(firstNonZero) : result;
 }
 
 export function dailyTummyTotals(entries, numDays = 30, language = "fr") {

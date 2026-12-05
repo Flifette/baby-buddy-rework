@@ -1,12 +1,51 @@
-import { useState } from "react";
+import { Children, cloneElement, isValidElement, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icons } from "./Icons";
 import { useLanguage } from "../utils/i18n";
 
 const TEMPORAL_INPUT_TYPES = new Set(["date", "datetime-local", "time", "month", "week"]);
 
-export default function Modal({ title, children, onClose, busy = false }) {
+export default function Modal({ title, children, onClose, busy = false, portal = false }) {
   const { t } = useLanguage();
-  return (
+  const dialog = useRef(null);
+  const trigger = useRef(typeof document !== "undefined" ? document.activeElement : null);
+  useLayoutEffect(() => {
+    const previousFocus = trigger.current;
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+    return () => {
+      if (previousFocus?.isConnected && typeof previousFocus.focus === "function") {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    // Disabling the focused submit button can move focus to the document body.
+    // Don't take it away from a confirmation dialog opened on top of this one.
+    const active = document.activeElement;
+    if (!active?.closest('[aria-modal="true"]') && !dialog.current?.contains(active)) {
+      dialog.current?.focus({ preventScroll: true });
+    }
+  }, [busy]);
+
+  const onKeyDown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy) onClose?.();
+    }
+    if (event.key !== "Tab") return;
+    event.stopPropagation();
+    const focusable = [...event.currentTarget.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")]
+      .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+    const active = document.activeElement;
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !focusable.includes(active) || (event.shiftKey ? active === first : active === last)) {
+      event.preventDefault();
+      ((event.shiftKey ? last : first) || dialog.current)?.focus();
+    }
+  };
+  const content = (
     <div
       style={{
         position: "fixed",
@@ -19,10 +58,12 @@ export default function Modal({ title, children, onClose, busy = false }) {
         zIndex: 1000,
         padding: 20,
       }}
-      onClick={busy ? undefined : onClose}
+      onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose?.(); }}
     >
       <div
         role="dialog"
+        ref={dialog}
+        tabIndex={-1}
         aria-modal="true"
         aria-label={title}
         aria-busy={busy}
@@ -36,6 +77,7 @@ export default function Modal({ title, children, onClose, busy = false }) {
           overflowY: "auto",
         }}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
       >
         <div
           style={{
@@ -50,6 +92,7 @@ export default function Modal({ title, children, onClose, busy = false }) {
             {title}
           </span>
           <button
+            type="button"
             onClick={onClose}
             disabled={busy}
             aria-label={t("common.close")}
@@ -69,12 +112,21 @@ export default function Modal({ title, children, onClose, busy = false }) {
       </div>
     </div>
   );
+  return portal && typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }
 
 export function FormField({ label, children }) {
+  const labelId = useId();
+  const contents = Children.toArray(children);
+  const control = contents.length === 1 && isValidElement(contents[0]) ? contents[0] : null;
+  const hasControl = control && [FormInput, FormSelect, "input", "select", "textarea"].includes(control.type);
+  const controlId = hasControl ? control.props.id ?? labelId : undefined;
+  const Label = hasControl ? "label" : "span";
   return (
-    <div className="form-field" style={{ marginBottom: 14 }}>
-      <label
+    <div className="form-field" role={hasControl ? undefined : "group"} aria-labelledby={hasControl ? undefined : labelId} style={{ marginBottom: 14 }}>
+      <Label
+        id={hasControl ? undefined : labelId}
+        htmlFor={controlId}
         style={{
           display: "block",
           fontSize: 12,
@@ -86,8 +138,8 @@ export function FormField({ label, children }) {
         }}
       >
         {label}
-      </label>
-      {children}
+      </Label>
+      {hasControl ? cloneElement(control, { id: controlId }) : children}
     </div>
   );
 }
@@ -247,6 +299,15 @@ export function DeleteIconButton({ color = "#EF4444", onConfirm, disabled = fals
   const { t } = useLanguage();
   return <>
     <button type="button" aria-label={t("common.delete")} title={t("common.delete")} disabled={disabled} onClick={() => setConfirm(true)} style={{ border: "none", background: `${color}18`, color, borderRadius: 10, width: 42, height: 42, display: "grid", placeItems: "center", cursor: "pointer" }}><Icons.Trash /></button>
-    {confirm && <div style={{ position: "fixed", inset: 0, zIndex: 1100, background: "rgba(0,0,0,.65)", display: "grid", placeItems: "center", padding: 20 }} onClick={() => setConfirm(false)}><div style={{ maxWidth: 340, width: "100%", background: "var(--card-bg)", border: `1px solid ${color}55`, borderRadius: 14, padding: 20, boxShadow: "0 12px 40px rgba(0,0,0,.4)" }} onClick={(e) => e.stopPropagation()}><strong style={{ color: "var(--text)", display: "block", marginBottom: 8 }}>{t("common.deleteTitle")}</strong><span style={{ color: "var(--text-muted)", fontSize: 13 }}>{t("common.deletePermanent")}</span><div style={{ display: "flex", gap: 10, marginTop: 18, justifyContent: "flex-end" }}><button type="button" onClick={() => setConfirm(false)} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--text)", borderRadius: 9, padding: "8px 14px", cursor: "pointer" }}>{t("common.cancel")}</button><button type="button" onClick={() => { setConfirm(false); onConfirm?.(); }} style={{ border: "none", background: color, color: "#fff", borderRadius: 9, padding: "8px 14px", cursor: "pointer", fontWeight: 700 }}>{t("common.delete")}</button></div></div></div>}
+    {confirm && (
+      <Modal title={t("common.deleteTitle")} onClose={() => setConfirm(false)} portal>
+        <p style={{ color: "var(--text-muted)", fontSize: 13 }}>{t("common.deletePermanent")}</p>
+        <div style={{ display: "flex", gap: 10, marginTop: 18, justifyContent: "flex-end" }}>
+          <button type="button" className="toggle-btn" onClick={() => setConfirm(false)}>{t("common.cancel")}</button>
+          <button type="button" className="toggle-btn" style={{ background: color, color: "#fff" }}
+            onClick={() => { setConfirm(false); onConfirm?.(); }}>{t("common.delete")}</button>
+        </div>
+      </Modal>
+    )}
   </>;
 }

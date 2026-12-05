@@ -5,6 +5,7 @@ Ce document présente une base générique pour créer dans Home Assistant des f
 > **Important — Français :** ces exemples ne remplacent ni Baby Buddy ni son intégration Home Assistant. Ils nécessitent une instance Baby Buddy fonctionnelle **et** l’intégration communautaire Home Assistant Baby Buddy.
 >
 > **Important — English:** these examples replace neither Baby Buddy nor its Home Assistant integration. They require both a working Baby Buddy instance **and** the community Home Assistant Baby Buddy integration.
+> In `secrets.yaml`, use `Token <your key>` for the REST sensor and check that `sensor.baby_buddy_api_children` has the expected `results` before testing the buttons. Put the script definitions under a single `script:` key in your package. After finishing a timer, check the activity in Baby Buddy before clearing it.
 
 La configuration permet d’enregistrer les repas, tirages, changes, sommeils, temps sur le ventre, mesures, notes et activités chronométrées. La liste des enfants est récupérée automatiquement depuis l’API Baby Buddy : aucun nom d’enfant n’est codé en dur.
 
@@ -60,18 +61,24 @@ Facultatifs pour les popups et une présentation avancée :
 
 Les exemples minimaux utilisent les cartes natives `entities`, `grid`, `vertical-stack` et `button`.
 
+Ces exemples supposent une seule instance Baby Buddy configurée dans l’intégration communautaire. Si vous ajoutez le Dashboard à côté, ses prérequis sont séparés : sur Home Assistant OS, l’add-on demande Core 2026.4.0 ou plus récent.
+
 ## 2. Secrets
 
 À placer dans `secrets.yaml` :
 
 ```yaml
 babybuddy_children_api_url: "https://baby-buddy.example.com/api/children/?limit=100"
-babybuddy_api_token: "REMPLACER_PAR_LE_JETON_API"
+babybuddy_api_token: "Token REMPLACER_PAR_LE_JETON_API"
 ```
+
+Gardez le mot `Token` et l’espace qui le suit : le capteur envoie cette valeur telle quelle dans l’en-tête `Authorization`. La clé seule ne suffit pas. Dans la configuration de l’add-on Dashboard, en revanche, saisissez la clé seule.
 
 ## 3. Helpers
 
-Ce bloc peut être placé dans un package, par exemple `packages/babybuddy_forms.yaml`.
+Ces blocs peuvent être placés dans un package, par exemple `packages/babybuddy_forms.yaml`. Utilisez [les packages Home Assistant](https://www.home-assistant.io/docs/configuration/packages/) si vous ne les avez pas encore activés.
+
+Dans ce fichier, collez les blocs des sections 3 à 8 et les scripts de la section 10. Gardez un seul `script:` en tête de section : pour les sections 7, 8 et 10, copiez uniquement le contenu indenté sous le `script:` déjà créé à la section 6. Les blocs de cartes des sections 9 et 10 vont dans l’éditeur YAML du dashboard, jamais dans le package. Ajoutez la clé de la section 2 à `secrets.yaml` et fusionnez l’exclusion du Recorder dans la configuration existante si vous l’utilisez.
 
 ```yaml
 input_select:
@@ -110,12 +117,6 @@ input_select:
     initial: Les deux seins
     icon: mdi:human-female
 
-  babybuddy_timer_activite:
-    name: Activité Baby Buddy en cours
-    options: [Repas, Tirage, Sommeil, Temps sur le ventre]
-    initial: Repas
-    icon: mdi:timer-outline
-
 input_boolean:
   babybuddy_siest:
     name: Sieste
@@ -149,6 +150,9 @@ input_text:
     initial: ""
     max: 255
     icon: mdi:baby
+  babybuddy_timer_session:
+    name: Session du minuteur Baby Buddy
+    max: 255
 
 input_number:
   babybuddy_quantite_repas:
@@ -204,9 +208,10 @@ timer:
   babybuddy_activite:
     name: Activité Baby Buddy
     duration: "24:00:00"
+    restore: true
 ```
 
-Ce socle contient 22 helpers : sept sélecteurs, sept nombres, trois dates, trois textes, un booléen et un minuteur.
+Ne définissez pas d’`initial` pour `input_text.babybuddy_timer_session` : Home Assistant doit pouvoir restaurer la session du minuteur après un redémarrage. Ne modifiez pas cet état à la main pendant une session.
 
 ## 4. Capteur REST des enfants
 
@@ -225,7 +230,7 @@ rest:
         json_attributes: [results]
 ```
 
-Le capteur créé est `sensor.baby_buddy_api_children`.
+Le capteur créé est `sensor.baby_buddy_api_children`. Avant de tester les boutons, utilisez **Outils de développement > États** : le capteur doit être disponible, avec un attribut `results` contenant les enfants attendus. Vérifiez ensuite que `input_select.babybuddy_enfant` propose ces enfants et que `script.babybuddy_resolve_child` résout l’entité de l’enfant choisi. Si la liste est vide ou reste sur « Chargement… », vérifiez l’URL depuis Home Assistant, le préfixe `Token `, la clé API et les journaux REST avant de modifier les cartes.
 
 ### Exclusion recommandée du Recorder
 
@@ -320,10 +325,14 @@ script:
     sequence:
       - variables:
           selected_child: "{{ states('input_select.babybuddy_enfant') }}"
+          saved_child_id: "{{ timer_child_id | default(0) | int(0) }}"
           api_children: >-
             {{ state_attr('sensor.baby_buddy_api_children', 'results') | default([], true) }}
       - variables:
           child_id: >-
+            {% if saved_child_id > 0 %}
+            {{ saved_child_id }}
+            {% else %}
             {% set ns = namespace(id='') %}
             {% for child in api_children %}
               {% set full_name = ((child.first_name | default('')) ~ ' ' ~ (child.last_name | default(''))) | trim %}
@@ -335,16 +344,19 @@ script:
                 {% endif %}
               {% endfor %}
               {% set option = full_name ~ (' (#' ~ (child.id | string) ~ ')' if duplicates.count > 1 else '') %}
-              {% if selected_child in [option, full_name] %}
+              {% if selected_child == option %}
                 {% set ns.id = child.id | default('') %}
               {% endif %}
             {% endfor %}
             {{ ns.id }}
+            {% endif %}
       - variables:
           child_entity: >-
             {% set ns = namespace(entity='') %}
             {% for entity in integration_entities('babybuddy') %}
-              {% if entity.startswith('sensor.') and state_attr(entity, 'id') | string == child_id | string %}
+              {% if child_id not in ['', none, 0] and entity.startswith('sensor.')
+                    and states(entity) not in ['unknown', 'unavailable']
+                    and state_attr(entity, 'id') | string == child_id | string %}
                 {% set ns.entity = entity %}
               {% endif %}
             {% endfor %}
@@ -357,7 +369,11 @@ script:
             data:
               title: Enfant Baby Buddy introuvable
               message: >-
+                {% if saved_child_id > 0 %}
+                L’enfant du minuteur n’est plus disponible dans l’intégration Baby Buddy.
+                {% else %}
                 Aucun enfant valide ne correspond à « {{ selected_child }} ».
+                {% endif %}
                 Aucune donnée n’a été enregistrée.
           - stop: Enfant Baby Buddy introuvable
             error: true
@@ -417,6 +433,8 @@ script:
     mode: queued
     sequence:
       - action: script.babybuddy_resolve_child
+        data:
+          timer_child_id: "{{ timer_child_id | default(0) }}"
         response_variable: babybuddy_child
       - variables:
           child: "{{ babybuddy_child.child }}"
@@ -436,20 +454,29 @@ script:
               'Nourri par un parent': 'Parent fed',
               'Autonome': 'Self fed'
             }[states('input_select.babybuddy_alimentation_methode')] }}
-      - action: babybuddy.add_feeding
-        data:
-          child: "{{ child }}"
-          type: "{{ feeding_type }}"
-          method: "{{ feeding_method }}"
-          amount: "{{ states('input_number.babybuddy_quantite_repas') | float(0.1) }}"
-          start: "{{ states('input_datetime.babybuddy_debut') }}"
-          end: "{{ states('input_datetime.babybuddy_fin') }}"
+      - variables:
+          direct_breastfeeding: "{{ feeding_method in ['Left breast', 'Right breast', 'Both breasts'] }}"
+          measured_amount: "{{ states('input_number.babybuddy_quantite_repas') | float(0) }}"
+          start_at: "{{ timer_start_at | default(states('input_datetime.babybuddy_debut')) }}"
+          end_at: "{{ timer_end_at | default(states('input_datetime.babybuddy_fin')) }}"
           notes: >-
             {% set note = states('input_text.babybuddy_note') %}
             {{ '' if note in ['unknown', 'unavailable', 'none'] else note }}
           tags: >-
             {% set tags = states('input_text.babybuddy_tags') %}
             {{ [] if tags in ['unknown', 'unavailable', 'none', ''] else [tags] }}
+      - if:
+          - condition: template
+            value_template: "{{ not direct_breastfeeding and measured_amount <= 0 }}"
+        then:
+          - stop: Renseignez la quantité du repas avant l’enregistrement.
+            error: true
+      - action: babybuddy.add_feeding
+        data: >-
+          {% set payload = dict(child=child, method=feeding_method, start=start_at,
+              end=end_at, notes=notes, tags=tags,
+              type='Breast milk' if direct_breastfeeding else feeding_type) %}
+          {{ payload if direct_breastfeeding else dict(payload, amount=measured_amount) }}
 
   babybuddy_add_diaper_change:
     alias: Baby Buddy - Ajouter un change
@@ -486,13 +513,15 @@ script:
     mode: queued
     sequence:
       - action: script.babybuddy_resolve_child
+        data:
+          timer_child_id: "{{ timer_child_id | default(0) }}"
         response_variable: babybuddy_child
       - action: babybuddy.add_pumping
         data:
           child: "{{ babybuddy_child.child }}"
           amount: "{{ states('input_number.babybuddy_quantite_tirage') | float(0.1) }}"
-          start: "{{ states('input_datetime.babybuddy_debut') }}"
-          end: "{{ states('input_datetime.babybuddy_fin') }}"
+          start: "{{ timer_start_at | default(states('input_datetime.babybuddy_debut')) }}"
+          end: "{{ timer_end_at | default(states('input_datetime.babybuddy_fin')) }}"
           notes: >-
             Sein : {{ states('input_select.babybuddy_tirage_sein') }}{% set note = states('input_text.babybuddy_note') %}{% if note not in ['unknown', 'unavailable', 'none', ''] %} — {{ note }}{% endif %}
           tags: "{{ [] if states('input_text.babybuddy_tags') in ['unknown', 'unavailable', 'none', ''] else [states('input_text.babybuddy_tags')] }}"
@@ -502,12 +531,14 @@ script:
     mode: queued
     sequence:
       - action: script.babybuddy_resolve_child
+        data:
+          timer_child_id: "{{ timer_child_id | default(0) }}"
         response_variable: babybuddy_child
       - action: babybuddy.add_sleep
         data:
           child: "{{ babybuddy_child.child }}"
-          start: "{{ states('input_datetime.babybuddy_debut') }}"
-          end: "{{ states('input_datetime.babybuddy_fin') }}"
+          start: "{{ timer_start_at | default(states('input_datetime.babybuddy_debut')) }}"
+          end: "{{ timer_end_at | default(states('input_datetime.babybuddy_fin')) }}"
           nap: "{{ is_state('input_boolean.babybuddy_siest', 'on') }}"
           notes: "{{ '' if states('input_text.babybuddy_note') in ['unknown', 'unavailable', 'none'] else states('input_text.babybuddy_note') }}"
           tags: "{{ [] if states('input_text.babybuddy_tags') in ['unknown', 'unavailable', 'none', ''] else [states('input_text.babybuddy_tags')] }}"
@@ -517,12 +548,14 @@ script:
     mode: queued
     sequence:
       - action: script.babybuddy_resolve_child
+        data:
+          timer_child_id: "{{ timer_child_id | default(0) }}"
         response_variable: babybuddy_child
       - action: babybuddy.add_tummy_time
         data:
           child: "{{ babybuddy_child.child }}"
-          start: "{{ states('input_datetime.babybuddy_debut') }}"
-          end: "{{ states('input_datetime.babybuddy_fin') }}"
+          start: "{{ timer_start_at | default(states('input_datetime.babybuddy_debut')) }}"
+          end: "{{ timer_end_at | default(states('input_datetime.babybuddy_fin')) }}"
           milestone: "{{ states('input_text.babybuddy_jalon_ventre') }}"
           tags: "{{ [] if states('input_text.babybuddy_tags') in ['unknown', 'unavailable', 'none', ''] else [states('input_text.babybuddy_tags')] }}"
 
@@ -612,6 +645,8 @@ script:
 
 ## 9. Formulaires Lovelace
 
+Pour un repas mesuré, renseignez la quantité et les horaires réels avant d’enregistrer. Si vous choisissez le sein gauche, le sein droit ou les deux seins, le script ignore le champ quantité, même s’il affiche encore une valeur du dernier biberon.
+
 Exemple minimal de formulaire de repas :
 
 ```yaml
@@ -640,8 +675,8 @@ cards:
     name: Enregistrer
     icon: mdi:content-save-check
     tap_action:
-      action: call-service
-      service: script.babybuddy_add_feeding
+      action: perform-action
+      perform_action: script.babybuddy_add_feeding
 ```
 
 Les blocs suivants décrivent les entités et l’action à utiliser dans une carte `entities` ou une popup :
@@ -663,84 +698,161 @@ Ajoutez `input_select.babybuddy_enfant` à chaque formulaire.
 
 ## 10. Minuteur
 
+Au départ, ce minuteur mémorise l’identifiant de l’enfant, l’activité et l’heure de début. Ces valeurs ne dépendent plus des champs d’un formulaire ouvert ensuite sur un autre appareil. Pour un repas ou un tirage, vérifiez tout de même la méthode et la quantité affichées avant de terminer : ces champs sont lus au moment de l’envoi.
+
 ```yaml
 script:
-  babybuddy_timer_start:
-    alias: Baby Buddy - Démarrer le minuteur
-    mode: restart
+  babybuddy_timer_control:
+    alias: Baby Buddy - Piloter le minuteur
+    mode: queued
     fields:
-      activite:
+      operation:
         required: true
+        selector:
+          select:
+            options: [start, finish, clear]
+      activite:
         selector:
           select:
             options: [Repas, Tirage, Sommeil, Temps sur le ventre]
     sequence:
-      - action: input_select.select_option
-        target:
-          entity_id: input_select.babybuddy_timer_activite
-        data:
-          option: "{{ activite }}"
-      - action: input_datetime.set_datetime
-        target:
-          entity_id:
-            - input_datetime.babybuddy_debut
-            - input_datetime.babybuddy_fin
-        data:
-          timestamp: "{{ now().timestamp() }}"
-      - action: timer.start
-        target:
-          entity_id: timer.babybuddy_activite
-        data:
-          duration: "24:00:00"
-
-  babybuddy_timer_cancel:
-    alias: Baby Buddy - Annuler le minuteur
-    sequence:
-      - action: timer.cancel
-        target:
-          entity_id: timer.babybuddy_activite
-
-  babybuddy_timer_finish:
-    alias: Baby Buddy - Terminer et enregistrer le minuteur
-    mode: single
-    sequence:
-      - action: input_datetime.set_datetime
-        target:
-          entity_id: input_datetime.babybuddy_fin
-        data:
-          timestamp: "{{ now().timestamp() }}"
+      - variables:
+          raw_session: "{{ states('input_text.babybuddy_timer_session') }}"
+          timer_state: "{{ states('timer.babybuddy_activite') }}"
+          timer_scripts:
+            Repas: script.babybuddy_add_feeding
+            Tirage: script.babybuddy_add_pumping
+            Sommeil: script.babybuddy_add_sleep
+            Temps sur le ventre: script.babybuddy_add_tummy_time
+      - if:
+          - condition: template
+            value_template: "{{ raw_session in ['unknown', 'unavailable'] or timer_state not in ['idle', 'active', 'paused'] }}"
+        then:
+          - stop: Les helpers du minuteur ne sont pas disponibles.
+            error: true
+      - variables:
+          session: "{{ raw_session[3:] | from_json({}) if raw_session.startswith('v1:') else {} }}"
       - choose:
-          - conditions: "{{ is_state('input_select.babybuddy_timer_activite', 'Repas') }}"
+          - conditions: "{{ operation == 'start' }}"
             sequence:
-              - action: script.babybuddy_add_feeding
-          - conditions: "{{ is_state('input_select.babybuddy_timer_activite', 'Tirage') }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ timer_state != 'idle' or raw_session != '' or (activite | default('')) not in timer_scripts }}"
+                then:
+                  - stop: Choisissez une activité et vérifiez le minuteur précédent avant d’en démarrer un autre.
+                    error: true
+              - action: script.babybuddy_resolve_child
+                response_variable: babybuddy_child
+              # Le préfixe garde le résultat au format texte pour input_text.
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.babybuddy_timer_session
+                data:
+                  value: "v1:{{ dict(child_id=babybuddy_child.id | int, activity=activite, start=now().isoformat()) | to_json }}"
+              - action: timer.start
+                target:
+                  entity_id: timer.babybuddy_activite
+          - conditions: "{{ operation == 'finish' }}"
             sequence:
-              - action: script.babybuddy_add_pumping
-          - conditions: "{{ is_state('input_select.babybuddy_timer_activite', 'Sommeil') }}"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ timer_state not in ['active', 'paused'] or session is not mapping
+                         or session.get('end') or session.get('activity') not in timer_scripts
+                         or (session.get('child_id') | int(0)) <= 0
+                         or as_timestamp(session.get('start'), 0) <= 0
+                         or as_timestamp(session.get('start'), 0) >= now().timestamp() }}
+                then:
+                  - stop: Aucun minuteur valide à envoyer, ou un envoi est déjà à vérifier.
+                    error: true
+              - variables:
+                  end_at: "{{ now().isoformat() }}"
+              # Figer la fin avant tout envoi empêche un deuxième envoi au prochain appui.
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.babybuddy_timer_session
+                data:
+                  value: "v1:{{ dict(session, end=end_at) | to_json }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ timer_state == 'active' }}"
+                then:
+                  - action: timer.pause
+                    target:
+                      entity_id: timer.babybuddy_activite
+              - action: persistent_notification.create
+                data:
+                  notification_id: babybuddy_timer_pending
+                  title: Minuteur Baby Buddy à vérifier
+                  message: >-
+                    Vérifiez dans Baby Buddy que l’activité figure pour le bon enfant
+                    avant d’effacer le minuteur. Si elle est absente, utilisez les
+                    heures conservées dans input_text.babybuddy_timer_session pour
+                    la récupérer manuellement. Aucun renvoi automatique n’est effectué.
+              - action: "{{ timer_scripts[session.activity] }}"
+                data:
+                  timer_child_id: "{{ session.child_id }}"
+                  timer_start_at: "{{ session.start }}"
+                  timer_end_at: "{{ end_at }}"
+          - conditions: "{{ operation == 'clear' }}"
             sequence:
-              - action: script.babybuddy_add_sleep
-          - conditions: "{{ is_state('input_select.babybuddy_timer_activite', 'Temps sur le ventre') }}"
-            sequence:
-              - action: script.babybuddy_add_tummy_time
-      - action: timer.cancel
-        target:
-          entity_id: timer.babybuddy_activite
+              - if:
+                  - condition: template
+                    value_template: "{{ timer_state in ['active', 'paused'] }}"
+                then:
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.babybuddy_activite
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.babybuddy_timer_session
+                data:
+                  value: ""
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: babybuddy_timer_pending
+        default:
+          - stop: Action de minuteur inconnue.
+            error: true
 ```
 
-Exemple de bouton :
+Exemple de boutons pour une sieste ou un sommeil :
 
 ```yaml
-type: button
-name: Sommeil
-icon: mdi:sleep
-tap_action:
-  action: call-service
-  service: script.babybuddy_timer_start
-  data:
-    activite: Sommeil
+type: grid
+columns: 3
+square: false
+cards:
+  - type: button
+    name: Démarrer le sommeil
+    icon: mdi:sleep
+    tap_action:
+      action: perform-action
+      perform_action: script.babybuddy_timer_control
+      data:
+        operation: start
+        activite: Sommeil
+  - type: button
+    name: Terminer et envoyer
+    icon: mdi:timer-stop-outline
+    tap_action:
+      action: perform-action
+      perform_action: script.babybuddy_timer_control
+      data:
+        operation: finish
+  - type: button
+    name: Effacer le minuteur
+    icon: mdi:timer-off-outline
+    tap_action:
+      action: perform-action
+      perform_action: script.babybuddy_timer_control
+      data:
+        operation: clear
+      confirmation:
+        text: Vous annulez un minuteur en cours ou avez vérifié l’activité dans Baby Buddy ? Les horaires conservés seront effacés.
 ```
 
-La finalisation met à jour `input_datetime.babybuddy_fin`, appelle le script correspondant puis annule le minuteur après l’enregistrement.
+**Terminer et envoyer** fige l’heure de fin, met le minuteur en pause et tente l’envoi une seule fois. L’intégration communautaire peut journaliser certains échecs sans les signaler au script : consultez l’activité dans Baby Buddy avant de toucher **Effacer le minuteur**. En cas d’incertitude ou après un redémarrage, les heures restent dans l’état d’`input_text.babybuddy_timer_session` (**Outils de développement > États**). Si vous avez vérifié que l’activité manque, saisissez-la manuellement avec les horaires conservés. Une session expirée n’est jamais envoyée d’office. Pour arrêter sans enregistrer, utilisez **Effacer le minuteur** après avoir confirmé que vous souhaitez l’annuler.
 
 ## 11. Organisation conseillée
 

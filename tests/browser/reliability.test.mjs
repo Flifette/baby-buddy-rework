@@ -7,9 +7,10 @@ const engines = [
   { name: "Mobile Chromium", browserType: chromium, device: devices["Pixel 7"], language: "en" },
   { name: "Mobile WebKit", browserType: webkit, device: devices["iPhone 13"], language: "fr" },
 ];
+const timeout = (Number(process.env.BABY_BUDDY_TEST_BACKEND_STARTUP_MS) || 30_000) + 60_000;
 
 for (const { name, browserType, device, language } of engines) {
-  test(`${name} keeps its data and can save a timer after a temporary failure`, { timeout: 90_000 }, async (t) => {
+  test(`${name} keeps its data and can save a timer after a temporary failure`, { timeout }, async (t) => {
     const { state, url } = await startFixture(t);
     const browser = await browserType.launch();
     try {
@@ -94,6 +95,12 @@ for (const { name, browserType, device, language } of engines) {
       await formError.waitFor();
       assert.equal(await note.inputValue(), "Browser fixture note");
       assert.deepEqual(state.sleepPosts, [{ child: 1, timer: 12, notes: "Browser fixture note" }]);
+      const details = page.getByRole("dialog").locator(".form-diagnostics");
+      await details.locator("summary").tap();
+      const report = await details.locator("pre").textContent();
+      assert.match(report, french ? /Version du dashboard: \d+\.\d+\.\d+/ : /Dashboard version: \d+\.\d+\.\d+/);
+      assert.match(report, french ? /Statut HTTP: 504/ : /HTTP status: 504/);
+      assert.doesNotMatch(report, /Browser fixture note|Fixture Child|Fixture write unavailable/);
 
       state.sleepWriteUnavailable = false;
       await save.tap();

@@ -1,14 +1,16 @@
 import { useState } from "react";
 import SectionCard from "../components/SectionCard";
 import TimelineItem from "../components/TimelineItem";
+import EntryAction from "../components/EntryAction";
 import { Icons } from "../components/Icons";
 import { colors } from "../utils/colors";
 import { toNoteTimeline } from "../utils/formatters";
 import { useLanguage } from "../utils/i18n";
+import { activityMessageKey } from "../utils/activityAvailability";
 
 const COLLAPSED_COUNT = 5;
 
-export default function NotesTab({ notes, onEditEntry }) {
+export default function NotesTab({ notes, state, onEditEntry }) {
   const { language, t } = useLanguage();
   const [expanded, setExpanded] = useState(false);
   const noteTimeline = toNoteTimeline(notes || [], language);
@@ -19,9 +21,8 @@ export default function NotesTab({ notes, onEditEntry }) {
         {noteTimeline.length > 0 ? (
           <div style={{ display: "flex", flexDirection: "column" }}>
             {(expanded ? noteTimeline : noteTimeline.slice(0, COLLAPSED_COUNT)).map((n, i, arr) => (
-              <div
-                key={i}
-                className="entry-clickable"
+              <EntryAction
+                key={n.entry.id ?? i}
                 onClick={() => onEditEntry?.("note", n.entry)}
               >
                 <TimelineItem
@@ -31,7 +32,7 @@ export default function NotesTab({ notes, onEditEntry }) {
                   color={colors.note}
                   isLast={i === arr.length - 1}
                 />
-              </div>
+              </EntryAction>
             ))}
             {noteTimeline.length > COLLAPSED_COUNT && (
               <button
@@ -44,7 +45,7 @@ export default function NotesTab({ notes, onEditEntry }) {
           </div>
         ) : (
           <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 40 }}>
-            {t("notes.noNotes")}
+            {t(activityMessageKey(state, "notes.noNotes"))}
           </div>
         )}
       </SectionCard>

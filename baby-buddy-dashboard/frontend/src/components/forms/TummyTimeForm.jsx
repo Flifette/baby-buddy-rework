@@ -1,35 +1,40 @@
 import { useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 import { colors } from "../../utils/colors";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
-import { localDatetimeToApi } from "../../utils/datetime";
-
-function toLocalDatetime(date) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+import { formatLocalDatetimeInput } from "../../utils/datetime";
+import { activityRangePatch, activityTextPatch } from "../../utils/activityEditing";
 
 export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose }) {
   const { t } = useLanguage();
   const isEdit = !!entry;
-  const now = new Date();
-  const tenMinsAgo = new Date(now.getTime() - 10 * 60 * 1000);
+  const operation = isEdit ? "edit" : timerId ? "timer" : "create";
+  const [{ originalStart, originalEnd }] = useState(() => {
+    const now = Date.now();
+    return {
+      originalStart: formatLocalDatetimeInput(new Date(entry?.start ?? now - 10 * 60 * 1000)),
+      originalEnd: formatLocalDatetimeInput(new Date(entry?.end ?? now)),
+    };
+  });
   const [milestone, setMilestone] = useState(entry?.milestone || "");
-  const [start, setStart] = useState(entry?.start ? toLocalDatetime(new Date(entry.start)) : toLocalDatetime(tenMinsAgo));
-  const [end, setEnd] = useState(entry?.end ? toLocalDatetime(new Date(entry.end)) : toLocalDatetime(now));
+  const [start, setStart] = useState(originalStart);
+  const [end, setEnd] = useState(originalEnd);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const clearError = () => setFailure(null);
+  const error = failure && t(failure.key ?? apiErrorTranslationKey(failure.error));
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearError();
     setSaving(true);
     try {
       await api.deleteTummyTime(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation: "delete" });
       setSaving(false);
     }
   };
@@ -37,31 +42,26 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
-    setError("");
-    if (!timerId && new Date(end) <= new Date(start)) {
-      setError(t("form.error.endBeforeStart"));
+    clearError();
+    const timing = operation === "timer" ? { dates: {} }
+      : activityRangePatch(entry, { start, end, originalStart, originalEnd });
+    if (timing.error) {
+      setFailure({ key: timing.error, error: timing.error, fields: [timing.field] });
       return;
     }
     setSaving(true);
     try {
+      const data = { ...timing.dates, ...activityTextPatch(entry, "milestone", milestone) };
       if (isEdit) {
-        const data = { start: localDatetimeToApi(start), end: localDatetimeToApi(end) };
-        if (milestone.trim()) data.milestone = milestone.trim();
-        await api.updateTummyTime(entry.id, data);
+        if (Object.keys(data).length) await api.updateTummyTime(entry.id, data);
       } else {
-        const data = { child: childId };
-        if (timerId) {
-          data.timer = timerId;
-        } else {
-          data.start = localDatetimeToApi(start);
-          data.end = localDatetimeToApi(end);
-        }
-        if (milestone.trim()) data.milestone = milestone.trim();
+        data.child = childId;
+        if (timerId) data.timer = timerId;
         await api.createTummyTime(data);
       }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError });
       setSaving(false);
     }
   };
@@ -80,7 +80,7 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
               <FormInput
                 type="datetime-local"
                 value={start}
-                onChange={(e) => { setStart(e.target.value); setError(""); }}
+                onChange={(e) => { setStart(e.target.value); clearError(); }}
                 required
               />
             </FormField>
@@ -88,7 +88,7 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
               <FormInput
                 type="datetime-local"
                 value={end}
-                onChange={(e) => { setEnd(e.target.value); setError(""); }}
+                onChange={(e) => { setEnd(e.target.value); clearError(); }}
                 required
               />
             </FormField>
@@ -97,11 +97,12 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
             <FormField label={t("form.tummy.milestone")}>
           <FormInput
             value={milestone}
-            onChange={(e) => { setMilestone(e.target.value); setError(""); }}
+            onChange={(e) => { setMilestone(e.target.value); clearError(); }}
             placeholder={t("form.tummy.placeholder")}
           />
         </FormField>
         <FormError>{error}</FormError>
+        <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="tummy" operation={failure?.operation ?? operation} />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.tummy} disabled={saving}>
           {saving ? t("common.saving") : t(isEdit ? "form.tummy.editAction" : "form.tummy.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.tummy} disabled={saving} onConfirm={remove} />}</div>
