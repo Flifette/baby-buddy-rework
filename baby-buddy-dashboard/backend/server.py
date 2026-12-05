@@ -6,9 +6,10 @@ import binascii
 import hmac
 import html
 import logging
+import math
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 
@@ -196,22 +197,44 @@ def write_milk_waste_entries(entries: list[dict]) -> None:
         raise HTTPException(500, "Unable to save milk waste data") from exc
 
 
+MILK_WASTE_EDITABLE_FIELDS = frozenset({"child", "amount", "time", "note", "feeding_id"})
+
+
+def parse_milk_waste_instant(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.strip())
+    # Older records may have no offset. Use UTC for server-side ordering and
+    # filtering only; preserve the stored value and the dashboard's legacy display.
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
 def validate_milk_waste(payload: dict, existing_id: str | None = None) -> dict:
     try:
-        child = int(payload.get("child"))
-        amount = float(payload.get("amount"))
-        time = str(payload.get("time", "")).strip()
-        datetime.fromisoformat(time.replace("Z", "+00:00"))
-    except (TypeError, ValueError) as exc:
+        raw_child = payload.get("child")
+        raw_amount = payload.get("amount")
+        time = payload.get("time")
+        if (
+            type(raw_child) not in (int, str)
+            or type(raw_amount) not in (int, float, str)
+            or not isinstance(time, str)
+        ):
+            raise ValueError
+        child = int(raw_child)
+        amount = float(raw_amount)
+        time = time.strip()
+        parse_milk_waste_instant(time)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(422, "Invalid milk waste occurrence") from exc
-    if child <= 0 or amount <= 0 or amount > 5000:
+    if child <= 0 or not math.isfinite(amount) or not 0 < amount <= 5000 or round(amount, 1) <= 0:
+        raise HTTPException(422, "Invalid milk waste occurrence")
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
         raise HTTPException(422, "Invalid milk waste occurrence")
     entry = {
         "id": existing_id or str(uuid.uuid4()),
         "child": child,
         "amount": round(amount, 1),
         "time": time,
-        "note": str(payload.get("note", "")).strip()[:500],
+        "note": (note or "").strip()[:500],
     }
     if "feeding_id" in payload:
         feeding_id = payload["feeding_id"]
@@ -225,14 +248,33 @@ def validate_milk_waste(payload: dict, existing_id: str | None = None) -> dict:
 
 @app.get("/api/milk-waste")
 async def get_milk_waste(child: int | None = None, start_min: str | None = None, start_max: str | None = None):
+    try:
+        first = parse_milk_waste_instant(start_min) if start_min is not None else None
+        last = parse_milk_waste_instant(start_max) if start_max is not None else None
+        if first is not None and last is not None and first > last:
+            raise ValueError
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, "Invalid milk waste date range") from exc
+
     entries = read_milk_waste_entries()
-    if child is not None:
-        entries = [entry for entry in entries if entry.get("child") == child]
-    if start_min:
-        entries = [entry for entry in entries if str(entry.get("time", "")) >= start_min]
-    if start_max:
-        entries = [entry for entry in entries if str(entry.get("time", "")) <= start_max]
-    return sorted(entries, key=lambda entry: entry.get("time", ""), reverse=True)
+    dated_entries = []
+    undated_entries = []
+    for entry in entries:
+        if child is not None and entry.get("child") != child:
+            continue
+        time = entry.get("time")
+        try:
+            instant = parse_milk_waste_instant(time) if isinstance(time, str) else None
+        except (ValueError, OverflowError):
+            instant = None
+        if instant is None:
+            # Keep older malformed records available to unfiltered callers.
+            if first is None and last is None:
+                undated_entries.append(entry)
+        elif (first is None or instant >= first) and (last is None or instant <= last):
+            dated_entries.append((instant, entry))
+    dated_entries.sort(key=lambda item: item[0], reverse=True)
+    return [entry for _, entry in dated_entries] + undated_entries
 
 
 @app.post("/api/milk-waste", status_code=201)
@@ -256,12 +298,14 @@ async def update_milk_waste(entry_id: str, request: Request):
         if index is None:
             raise HTTPException(404, "Milk waste occurrence not found")
         previous = entries[index]
-        updated = validate_milk_waste(payload, entry_id)
-        if "feeding_id" not in updated and "feeding_id" in previous:
-            # An older client can edit the entry without replacing its link.
-            updated["feeding_id"] = previous["feeding_id"]
-        entries[index] = updated
-        write_milk_waste_entries(entries)
+        changes = {key: value for key, value in payload.items() if key in MILK_WASTE_EDITABLE_FIELDS}
+        # Merge inside the same lock as the write, so independent edits from
+        # stale forms do not reset other fields. Preserve existing extra fields.
+        validated = validate_milk_waste({**previous, **changes}, entry_id)
+        updated = {**previous, **{key: validated[key] for key in changes}}
+        if updated != previous:
+            entries[index] = updated
+            write_milk_waste_entries(entries)
         return updated
 
 

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { calculateCurrentMilkStock } from "../baby-buddy-dashboard/frontend/src/utils/milkStock.js";
 import { feedingPatchPayload, shiftFeedingEndWithStart } from "../baby-buddy-dashboard/frontend/src/utils/feedings.js";
 import { localDatetimeToApi } from "../baby-buddy-dashboard/frontend/src/utils/datetime.js";
-import { isPumpingPeriodValid, parsePumpingNote, pumpingPatchPayload } from "../baby-buddy-dashboard/frontend/src/utils/pumping.js";
+import { parsePumpingNote, preparePumpingTiming, pumpingPatchPayload } from "../baby-buddy-dashboard/frontend/src/utils/pumping.js";
 
 function inUtc(assertions) {
   const previous = process.env.TZ;
@@ -119,9 +119,9 @@ test("modifier un tirage envoie un PATCH minimal avec des heures absolues", () =
 });
 
 test("un tirage sans durée reste modifiable", () => {
-  assert.equal(isPumpingPeriodValid("2026-08-30T05:06", "2026-08-30T05:06"), true);
-  assert.equal(isPumpingPeriodValid("2026-08-30T05:07", "2026-08-30T05:06"), false);
-  assert.equal(isPumpingPeriodValid("date invalide", "2026-08-30T05:06"), false);
+  assert.ok(preparePumpingTiming(null, { start: "2026-08-30T05:06", end: "2026-08-30T05:06" }).dates);
+  assert.equal(preparePumpingTiming(null, { start: "2026-08-30T05:07", end: "2026-08-30T05:06" }).error, "form.error.endBeforeStart");
+  assert.equal(preparePumpingTiming(null, { start: "date invalide", end: "2026-08-30T05:06" }).error, "form.error.invalidDateTime");
 
   assert.deepEqual(pumpingPatchPayload({ amount: 140 }, {
     amount: "150",
@@ -138,25 +138,23 @@ test("un tirage sans durée reste modifiable", () => {
 });
 
 test("tous les formulaires temporels envoient un instant absolu", () => {
-  const files = [
-    "App.jsx",
-    "components/forms/DiaperForm.jsx",
-    "components/forms/FeedingForm.jsx",
-    "components/forms/MilkWasteForm.jsx",
-    "components/forms/NoteForm.jsx",
-    "components/forms/PumpingForm.jsx",
-    "components/forms/SleepForm.jsx",
-    "components/forms/TummyTimeForm.jsx",
-  ];
+  const files = {
+    "App.jsx": /resolveActivityDatetime\(value, "start"\)/,
+    "components/forms/DiaperForm.jsx": /activityDatePatch\(entry, "time", time, originalTime\)/,
+    "components/forms/FeedingForm.jsx": /validateFeedingTiming\(entry, draft, timerId\)/,
+    "components/forms/MilkWasteForm.jsx": /resolveActivityDatetime\(time, "time"\)/,
+    "components/forms/NoteForm.jsx": /activityDatePatch\(entry, "time", time, originalTime\)/,
+    "components/forms/PumpingForm.jsx": /preparePumpingTiming\(entry, draft\)/,
+    "components/forms/SleepForm.jsx": /activityRangePatch\(entry, /,
+    "components/forms/TummyTimeForm.jsx": /activityRangePatch\(entry, /,
+  };
   const sourceRoot = new URL("../baby-buddy-dashboard/frontend/src/", import.meta.url);
 
-  for (const file of files) {
+  for (const [file, resolver] of Object.entries(files)) {
     const source = readFileSync(new URL(file, sourceRoot), "utf8");
+    assert.match(source, resolver);
     if (file.endsWith("/FeedingForm.jsx")) {
-      assert.match(source, /validateFeedingTiming\(entry, draft, timerId\)/);
       assert.match(source, /Object\.assign\(data, timing\.dates\)/);
-    } else {
-      assert.match(source, /localDatetimeToApi/);
     }
     assert.doesNotMatch(source, /\$\{(?:start|end|time|e\.target\.value)\}:00/);
   }

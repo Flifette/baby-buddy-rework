@@ -188,6 +188,68 @@ class MilkWasteFeedingLinkTests(unittest.TestCase):
         self.assertEqual(server.read_milk_waste_entries(), [updated])
         self.assertEqual(self.update(linked["id"], feeding_id=99)["feeding_id"], 99)
 
+    def test_partial_edits_merge_with_current_record_and_preserve_legacy_fields(self):
+        baseline = {**self.payload, "id": "legacy", "time": "2026-12-05T05:30:19.125+01:00",
+                    "extra": {"source": "legacy"}, "note": "Original"}
+        server.write_milk_waste_entries([baseline])
+        endpoint = "/api/milk-waste/legacy"
+        # Both forms opened the same revision. The second saves only its note.
+        amount = self.client.patch(endpoint, json={"amount": 30})
+        note = self.client.patch(endpoint, json={"note": "  Edited elsewhere  "})
+        self.assertEqual(amount.status_code, 200)
+        self.assertEqual(note.status_code, 200)
+        expected = {**baseline, "amount": 30, "note": "Edited elsewhere"}
+        self.assertEqual(note.json(), expected)
+        self.assertNotIn("feeding_id", note.json())
+        self.assertEqual(server.read_milk_waste_entries(), [expected])
+
+        updated = self.client.patch(endpoint, json={"feeding_id": 41})
+        self.assertEqual(updated.json(), {**expected, "feeding_id": 41})
+        cleared = self.client.patch(endpoint, json={"feeding_id": None, "note": ""})
+        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(cleared.json(), {**expected, "feeding_id": None, "note": ""})
+
+    def test_invalid_or_missing_required_fields_do_not_touch_disk(self):
+        existing = self.create(feeding_id=None)
+        before = self.storage.read_bytes()
+        endpoint = "/api/milk-waste/" + existing["id"]
+        for invalid in (
+            {"amount": None}, {"amount": 0.01}, {"amount": True}, {"amount": "NaN"},
+            {"amount": "Infinity"}, {"child": None}, {"child": 1.5}, {"time": None},
+            {"time": "2026-02-30T00:00:00Z"}, {"note": {}},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.patch(endpoint, json=invalid).status_code, 422)
+                self.assertEqual(self.storage.read_bytes(), before)
+        self.assertEqual(self.client.post("/api/milk-waste", json={"note": "Missing core fields"}).status_code, 422)
+        self.assertEqual(self.client.patch("/api/milk-waste/unknown", json={"amount": 16}).status_code, 404)
+        self.assertEqual(self.storage.read_bytes(), before)
+
+    def test_date_range_filters_and_sorts_by_instant_without_rewriting_history(self):
+        first = self.create(time="2026-12-05T00:00:00Z")
+        middle = self.create(time="2026-12-05T01:15:00")
+        last = self.create(time="2026-12-04T23:45:00-03:00")
+        outside = self.create(time="2026-12-05T01:00:00+02:00")
+        self.create(child=2, time="2026-12-05T01:00:00Z")
+        before = self.storage.read_bytes()
+
+        listing = self.client.get("/api/milk-waste", params={
+            "child": 1, "start_min": "2026-12-05T00:00:00+00:00", "start_max": "2026-12-05T02:45:00Z",
+        })
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json(), [last, middle, first])
+        unfiltered = self.client.get("/api/milk-waste", params={"child": 1})
+        self.assertEqual(unfiltered.json(), [last, middle, first, outside])
+        self.assertEqual(self.storage.read_bytes(), before)
+
+    def test_invalid_ranges_are_rejected(self):
+        for params in (
+            {"start_min": ""}, {"start_max": "unparseable"},
+            {"start_min": "2026-12-04T23:45:00-03:00", "start_max": "2026-12-05T00:00:00Z"},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get("/api/milk-waste", params=params).status_code, 422)
+
     def test_invalid_feeding_ids_do_not_write_or_replace_the_link(self):
         linked = self.create(feeding_id=42)
         before = self.storage.read_bytes()

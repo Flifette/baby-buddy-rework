@@ -71,9 +71,8 @@ export function createSectionReads(api, child, period, tab, day, now) {
   add("timers", api.getTimers, {}, entries => entries.filter(entry => entry.child == null || String(entry.child?.id ?? entry.child) === String(child)));
   if (includeActivities) {
     add("feedings", api.getFeedings, times);
-    add("sleepEntries", api.getSleep, isDayView
-      ? { child, end_min: min, start_max: max, ordering: "-start" }
-      : times);
+    // Include intervals that began before the local period but overlap it.
+    add("sleepEntries", api.getSleep, { child, end_min: min, start_max: max, ordering: "-start" });
     add("pumping", api.getPumping, times);
     add("tummyTimes", api.getTummyTimes, times);
     if (tab !== "growth") add("changes", api.getChanges, dates);
@@ -97,7 +96,7 @@ export function createSectionReads(api, child, period, tab, day, now) {
       });
       // The list/stock movement follows the date of the waste, but its impact
       // on a linked feeding follows that feeding, even outside this scope.
-      return includeStock ? { milkWaste, milkWasteHistory: entries } : { milkWaste };
+      return { milkWaste, milkWasteHistory: entries };
     } });
   }
   if (includeStock && !fullStock) {

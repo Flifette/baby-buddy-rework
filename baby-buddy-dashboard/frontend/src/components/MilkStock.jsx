@@ -11,6 +11,7 @@ import { useDisplayUnits } from "../utils/displayUnits";
 import { usePeriod } from "../utils/period";
 import { useLanguage } from "../utils/i18n";
 import { calculateCurrentMilkStock } from "../utils/milkStock";
+import { activityMessageKey, canShowActivityValue } from "../utils/activityAvailability";
 
 const PERIOD_DAYS = { day: 1, week: 7, month: 30, halfyear: 183, year: 365, all: null };
 
@@ -41,7 +42,7 @@ function FixedTimeBar({ x = 0, y = 0, width = 0, height = 0, fill, value }) {
   return <rect x={x + width / 2 - fixedWidth / 2} y={y} width={fixedWidth} height={height} fill={fill} rx="4" ry="4" />;
 }
 
-export default function MilkStock({ pumping = [], feedings = [], stockPumping = [], stockFeedings = [], milkWaste = [], onEditWaste }) {
+export default function MilkStock({ pumping = [], feedings = [], stockPumping = [], stockFeedings = [], milkWaste = [], stockState, stockUpdatedAt, availability = {}, onEditWaste }) {
   const { period } = usePeriod();
   const { language, locale, t } = useLanguage();
   const displayUnits = useDisplayUnits();
@@ -111,14 +112,21 @@ export default function MilkStock({ pumping = [], feedings = [], stockPumping = 
   };
 
   const selectedColor = selectedBar?.key === "jete" ? colors.milkWaste : selectedBar?.key === "consomme" ? colors.feeding : colors.pumping;
+  const movementStates = ["feedings", "pumping", "milkWaste"].map(key => availability[key]);
+  const chartState = movementStates.find(state => state === "unavailable") ?? movementStates.find(state => state === "loading");
+  const movementVolume = (key, value) => canShowActivityValue(availability[key]) ? displayStockVolume(value) : "—";
 
   return (
     <SectionCard title={t("stock.title")} icon={<Icons.Pump />} color={colors.pumping}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(90px, 1fr))", gap: 12, marginBottom: 14, textAlign: "center" }}>
-        <div><strong style={{ color: colors.pumping }}>{displayStockVolume(result.tire)}</strong><br /><small>{t("stock.pumped")}</small></div>
-        <div><strong style={{ color: colors.feeding }}>{displayStockVolume(result.consomme)}</strong><br /><small>{t("stock.breastMilkBottle")}</small></div>
-        <div><strong style={{ color: colors.milkWaste }}>{displayStockVolume(result.jete)}</strong><br /><small>{t("stock.notConsumed")}</small></div>
-        <div><strong style={{ color: result.stock < 0 ? "var(--error-color)" : colors.growth }}>{displayStockVolume(result.stock)}</strong><br /><small>{t("stock.estimated")}</small></div>
+        <div><strong style={{ color: colors.pumping }}>{movementVolume("pumping", result.tire)}</strong><br /><small>{t("stock.pumped")}</small></div>
+        <div><strong style={{ color: colors.feeding }}>{movementVolume("feedings", result.consomme)}</strong><br /><small>{t("stock.breastMilkBottle")}</small></div>
+        <div><strong style={{ color: colors.milkWaste }}>{movementVolume("milkWaste", result.jete)}</strong><br /><small>{t("stock.notConsumed")}</small></div>
+        <div className="stock-current"><strong style={{ color: result.stock < 0 ? "var(--error-color)" : colors.growth }}>{canShowActivityValue(stockState) ? displayStockVolume(result.stock) : "—"}</strong><br />
+          <small>{t("stock.estimated")}</small>
+          {!canShowActivityValue(stockState) && <small className="stock-stale-label">{t(activityMessageKey(stockState))}</small>}
+          {stockState === "stale" && stockUpdatedAt && <small className="stock-stale-label">{t("stock.updatedAt", { date: stockUpdatedAt.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) })}</small>}
+        </div>
       </div>
       {result.chart.length > 0 ? (
         <div style={{ height: 180 }}>
@@ -141,7 +149,7 @@ export default function MilkStock({ pumping = [], feedings = [], stockPumping = 
           </ResponsiveContainer>
         </div>
       ) : (
-        <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>{t("stock.noMovement")}</div>
+        <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>{t(activityMessageKey(chartState, "stock.noMovement"))}</div>
       )}
       {selectedBar && <ChartDetailBar label={selectedBar.label} value={displayStockVolume(selectedBar.value)} unit="" color={selectedColor} onDismiss={() => setSelectedBar(null)} />}
       {result.waste.length > 0 && (

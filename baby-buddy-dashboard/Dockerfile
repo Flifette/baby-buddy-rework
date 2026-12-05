@@ -7,6 +7,7 @@ WORKDIR /tmp/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY config.yaml /tmp/config.yaml
 RUN npm run build
 
 FROM ghcr.io/home-assistant/amd64-base-python:3.14-alpine3.20@sha256:8bb2cd27c7d4305843c4ca4d281b6e1f0905e3930d0bb2bf51d9d9575acc3801 AS base-amd64

@@ -1,4 +1,4 @@
-import { localDatetimeToApi } from "./datetime.js";
+import { activityRangePatch } from "./activityEditing.js";
 
 const SIDE_LABELS = {
   left: ["Sein gauche", "Left breast"],
@@ -19,17 +19,14 @@ export function parsePumpingNote(value) {
   return { side, note: String(match[2] || "").trim() };
 }
 
-export function isPumpingPeriodValid(startValue, endValue) {
-  const start = new Date(startValue);
-  const end = new Date(endValue);
-  return !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end >= start;
+export function preparePumpingTiming(entry, draft) {
+  return activityRangePatch(entry, draft, { allowEqual: true });
 }
 
-export function pumpingPatchPayload(entry, draft) {
-  const patch = {};
+export function pumpingPatchPayload(entry, draft, timing = preparePumpingTiming(entry, draft)) {
+  if (timing.error) throw new RangeError(timing.error);
+  const patch = { ...timing.dates };
   if (Number(draft.amount) !== Number(entry.amount)) patch.amount = Number(draft.amount);
-  if (draft.start !== draft.originalStart) patch.start = localDatetimeToApi(draft.start);
-  if (draft.end !== draft.originalEnd) patch.end = localDatetimeToApi(draft.end);
   if (draft.side !== draft.originalSide || draft.notes.trim() !== draft.originalNotes.trim()) {
     patch.notes = draft.serializedNotes;
   }

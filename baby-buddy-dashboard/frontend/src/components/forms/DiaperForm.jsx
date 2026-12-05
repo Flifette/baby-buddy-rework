@@ -1,15 +1,12 @@
 import { useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormSelect, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 import { colors } from "../../utils/colors";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
-import { localDatetimeToApi } from "../../utils/datetime";
-
-function toLocalDatetime(date) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+import { formatLocalDatetimeInput } from "../../utils/datetime";
+import { activityDatePatch, activityTextPatch } from "../../utils/activityEditing";
 
 const COLORS = [
   { value: "", key: "diaper.unspecified" },
@@ -23,22 +20,25 @@ export default function DiaperForm({ childId, entry, onDone, onClose, preset }) 
   const { t } = useLanguage();
   const colorOptions = COLORS.map((option) => ({ ...option, label: t(option.key) }));
   const isEdit = !!entry;
-  const [time, setTime] = useState(entry?.time ? toLocalDatetime(new Date(entry.time)) : toLocalDatetime(new Date()));
+  const [originalTime] = useState(() => formatLocalDatetimeInput(new Date(entry?.time ?? Date.now())));
+  const [time, setTime] = useState(originalTime);
   const initialType = entry ? (entry.wet && entry.solid ? "mixed" : entry.wet ? "wet" : entry.solid ? "solid" : "") : (preset === "both" ? "mixed" : preset || "");
   const [diaperType, setDiaperType] = useState(initialType);
   const [color, setColor] = useState(entry?.color || "");
   const [notes, setNotes] = useState(entry?.notes || "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const clearError = () => setFailure(null);
+  const error = failure && t(failure.key ?? apiErrorTranslationKey(failure.error));
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearError();
     setSaving(true);
     try {
       await api.deleteChange(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation: "delete" });
       setSaving(false);
     }
   };
@@ -46,27 +46,33 @@ export default function DiaperForm({ childId, entry, onDone, onClose, preset }) 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
-    setError("");
+    clearError();
     if (!diaperType) {
-      setError(t("form.error.diaperType"));
+      setFailure({ key: "form.error.diaperType", error: "form.error.diaperType" });
+      return;
+    }
+    const timing = activityDatePatch(entry, "time", time, originalTime);
+    if (timing.error) {
+      setFailure({ key: timing.error, error: timing.error, fields: [timing.field] });
       return;
     }
     setSaving(true);
     try {
       const wet = diaperType === "wet" || diaperType === "mixed";
       const solid = diaperType === "solid" || diaperType === "mixed";
-      const data = { wet, solid, time: localDatetimeToApi(time) };
-      if (color) data.color = color;
-      if (notes.trim()) data.notes = notes.trim();
+      const data = { ...timing.dates, ...activityTextPatch(entry, "notes", notes) };
+      if (!isEdit || wet !== entry.wet) data.wet = wet;
+      if (!isEdit || solid !== entry.solid) data.solid = solid;
+      if (solid && color !== (entry?.color ?? "")) data.color = color;
       if (isEdit) {
-        await api.updateChange(entry.id, data);
+        if (Object.keys(data).length) await api.updateChange(entry.id, data);
       } else {
         data.child = childId;
         await api.createChange(data);
       }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError });
       setSaving(false);
     }
   };
@@ -78,7 +84,7 @@ export default function DiaperForm({ childId, entry, onDone, onClose, preset }) 
           <FormInput
             type="datetime-local"
             value={time}
-            onChange={(e) => { setTime(e.target.value); setError(""); }}
+            onChange={(e) => { setTime(e.target.value); clearError(); }}
             required
           />
         </FormField>
@@ -94,7 +100,7 @@ export default function DiaperForm({ childId, entry, onDone, onClose, preset }) 
               type="button"
               role="radio"
               aria-checked={diaperType === btn.key}
-              onClick={() => { setDiaperType(btn.key); setError(""); }}
+              onClick={() => { setDiaperType(btn.key); clearError(); }}
               style={{
                 flex: 1,
                 padding: "10px 16px",
@@ -115,18 +121,19 @@ export default function DiaperForm({ childId, entry, onDone, onClose, preset }) 
         </FormField>
         {(diaperType === "solid" || diaperType === "mixed") && (
         <FormField label={t("form.diaper.color")}>
-            <FormSelect options={colorOptions} value={color} onChange={(e) => { setColor(e.target.value); setError(""); }} />
+            <FormSelect options={colorOptions} value={color} onChange={(e) => { setColor(e.target.value); clearError(); }} />
           </FormField>
         )}
         <FormField label={t("common.note")}>
           <FormInput
             type="text"
             value={notes}
-            onChange={(e) => { setNotes(e.target.value); setError(""); }}
+            onChange={(e) => { setNotes(e.target.value); clearError(); }}
           placeholder={t("common.optional")}
           />
         </FormField>
         <FormError>{error}</FormError>
+        <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="diaper" operation={failure?.operation ?? (isEdit ? "edit" : "create")} />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.diaper} disabled={saving}>
           {saving ? t("common.saving") : t(isEdit ? "form.diaper.editAction" : "form.diaper.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.diaper} disabled={saving} onConfirm={remove} />}</div>

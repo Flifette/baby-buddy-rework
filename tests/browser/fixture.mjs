@@ -104,7 +104,7 @@ export async function startFixture(test) {
     end: new Date(Date.now() - 21_300_000).toISOString(),
   };
   const state = {
-    timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, sleepPosts: [],
+    timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, stockPumpingUnavailable: false, sleepPosts: [],
     feedingRejection: null, feedingPatchRejection: null, feedingPosts: [], feedingPatches: [],
     weights: [], heights: [], temperatures: [],
   };
@@ -134,6 +134,10 @@ export async function startFixture(test) {
     if (incoming.headers.authorization !== `Token ${token}`) return reply(response, 401, {});
     if (path === "/api/children/") return reply(response, 200, list([fixtureChild]));
     if (path === "/api/timers/") return reply(response, 200, list(state.timer ? [state.timer] : []));
+    if (path === "/api/pumping/" && incoming.method === "GET" && state.stockPumpingUnavailable) {
+      const params = new URL(incoming.url, "http://127.0.0.1").searchParams;
+      if (!params.has("start_min")) return reply(response, 503, { detail: "Fixture stock unavailable" });
+    }
     if (incoming.method === "GET" && path === "/api/weight/") return reply(response, 200, list(state.weights));
     if (incoming.method === "GET" && path === "/api/height/") return reply(response, 200, list(state.heights));
     if (incoming.method === "GET" && path === "/api/temperature/") return reply(response, 200, list(state.temperatures));
@@ -199,7 +203,8 @@ export async function startFixture(test) {
 
   await mkdir(join(directory, "backend"));
   await copyFile(join(source, "backend", "server.py"), join(directory, "backend", "server.py"));
-  await cp(join(source, "frontend", "dist"), join(directory, "static"), { recursive: true });
+  const buildDirectory = process.env.BABY_BUDDY_TEST_DIST || join(source, "frontend", "dist");
+  await cp(buildDirectory, join(directory, "static"), { recursive: true });
   const fixtureUrl = await listen(fixture);
   backend = startBackend(directory, fixtureUrl);
   backendUrl = await backend.ready;

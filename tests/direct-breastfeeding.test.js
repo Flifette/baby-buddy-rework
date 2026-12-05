@@ -30,7 +30,7 @@ test("les repas au sein n’ont jamais de quantité mesurable", () => {
 test("une ancienne quantité au sein est ignorée dans les totaux et les graphiques", () => {
   const entries = [
     { start: "2026-08-08T08:00:00", method: "left breast", amount: 120 },
-    { start: "2026-08-08T12:00:00", method: "bottle", amount: 80 },
+    { start: "2026-08-08T12:00:00", type: "breast milk", method: "bottle", amount: 80 },
   ];
 
   assert.equal(aggregateByPeriod(entries, "feeding", "all")[0].amount, 80);
@@ -41,7 +41,7 @@ test("la croissance compte les allaitements au sein sans leur inventer de volume
   const entries = [
     { start: "2026-08-08T08:00:00", method: "left breast", amount: null },
     { start: "2026-08-08T10:00:00", method: "right breast", amount: 120 },
-    { start: "2026-08-08T12:00:00", method: "bottle", amount: 80 },
+    { start: "2026-08-08T12:00:00", type: "breast milk", method: "bottle", amount: 80 },
     { start: "2026-08-09T08:00:00", method: "both breasts", amount: null },
   ];
 
@@ -93,6 +93,7 @@ test("la timeline formate un volume selon son entrée sans changer le repas à m
   assert.equal(formatted[0].entry, bottle);
   assert.equal(formatted[0].amount, 45);
   assert.equal(bottle.amount, 60);
-  assert.equal(formatted[1].label, "40 mL Parent fed");
+  assert.equal(formatted[1].label, "Solid food · Parent fed");
+  assert.equal(formatted[1].amount, 0);
   assert.equal(formatted[1].entry, solids);
 });

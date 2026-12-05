@@ -1,3 +1,9 @@
+import {
+  formatLocalDatetimeInput, INVALID_DATETIME as INVALID_DATE,
+  selectedDatetimeInstant as selectedFeedingInstant,
+  storedDatetimeInstant as storedFeedingInstant,
+} from "./datetime.js";
+
 const DIRECT_BREASTFEEDING_METHODS = new Set([
   "left breast",
   "right breast",
@@ -33,50 +39,7 @@ export function shiftFeedingEndWithStart(originalStart, originalEnd, nextStart) 
   return toLocalDatetime(new Date(nextStartDate.getTime() + duration));
 }
 
-const MINUTE_MS = 60 * 1000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
-const INVALID_DATE = "form.error.invalidDateTime";
-
-export function toFeedingLocalDatetime(date) {
-  if (!Number.isFinite(date.getTime())) return "";
-  return toLocalDatetime(date).padStart(16, "0");
-}
-
-function storedFeedingInstant(value) {
-  // An unchanged field represents the API's absolute instant, not the minute
-  // shown by the input. Do not interpret an offset-less value as a local time.
-  if (typeof value !== "string" || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date : null;
-}
-
-function selectedFeedingInstant(value) {
-  const parts = typeof value === "string" && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!parts) return { error: INVALID_DATE };
-  const [year, month, day, hour, minute] = parts.slice(1).map(Number);
-  const calendar = new Date(0);
-  calendar.setUTCFullYear(year, month - 1, day);
-  if (year < 1 || hour > 23 || minute > 59 ||
-      calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
-    return { error: INVALID_DATE };
-  }
-
-  const date = new Date(value);
-  const instant = date.getTime();
-  if (!Number.isFinite(instant)) return { error: INVALID_DATE };
-  if (toFeedingLocalDatetime(date) !== value) return { error: "form.error.nonexistentLocalTime" };
-
-  // Date chooses one occurrence for a repeated local time. If either offset
-  // around a transition produces the same minute, require an unambiguous edit.
-  const offset = date.getTimezoneOffset();
-  for (const neighbor of [instant - DAY_MS, instant + DAY_MS]) {
-    const difference = new Date(neighbor).getTimezoneOffset() - offset;
-    if (difference && toFeedingLocalDatetime(new Date(instant + difference * MINUTE_MS)) === value) {
-      return { error: "form.error.ambiguousLocalTime" };
-    }
-  }
-  return { date };
-}
+export const toFeedingLocalDatetime = formatLocalDatetimeInput;
 
 export function shiftFeedingEndExactly(entry, nextStart) {
   const originalStart = storedFeedingInstant(entry?.start);

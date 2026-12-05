@@ -77,11 +77,11 @@ Les champs de configuration de l’add-on suivent la langue sélectionnée dans 
 
 > **Important :** Baby Buddy Dashboard Rework ne remplace pas Baby Buddy. Une instance Baby Buddy fonctionnelle est indispensable. L’intégration communautaire Home Assistant Baby Buddy est facultative pour l’add-on Dashboard lui-même, mais obligatoire pour utiliser les exemples de cartes, helpers et scripts HAOS ci-dessous.
 
-L’add-on n’est pas la seule manière d’utiliser Baby Buddy dans Home Assistant. Le guide [Exemples Home Assistant pour Baby Buddy](examples/home-assistant/README.md) fournit une base générique pour créer des formulaires Lovelace, des helpers, une sélection dynamique des enfants, des boutons rapides et des activités chronométrées dans n’importe quelle vue.
+L’add-on n’est pas la seule manière d’utiliser Baby Buddy dans Home Assistant. Le guide [Exemples Home Assistant pour Baby Buddy](examples/home-assistant/README.md) fournit une base générique pour créer des formulaires Lovelace, des helpers, une sélection dynamique des enfants, des boutons rapides et des activités chronométrées dans n’importe quelle vue. Avant d’essayer les boutons, vérifiez que le capteur REST affiche les enfants : son en-tête `Authorization` attend le préfixe `Token ` devant la clé.
 
 ## Installation Home Assistant
 
-Avant d’installer l’add-on, vérifiez que vous disposez déjà d’une instance Baby Buddy fonctionnelle et joignable depuis Home Assistant. Son URL et une clé API seront nécessaires. L’intégration Home Assistant Baby Buddy séparée n’est **pas obligatoire** pour utiliser cet add-on Dashboard.
+L’add-on s’installe sur Home Assistant OS avec **Home Assistant Core 2026.4.0 ou plus récent**. Pour afficher vos données, il faut une instance Baby Buddy fonctionnelle et joignable depuis Home Assistant, son URL de base et une clé API Baby Buddy. L’intégration Home Assistant Baby Buddy séparée n’est **pas obligatoire** pour utiliser cet add-on Dashboard.
 
 Ajouter ce dépôt à Home Assistant en un clic :
 
@@ -89,7 +89,7 @@ Ajouter ce dépôt à Home Assistant en un clic :
 
 Il est également possible de l’ajouter manuellement :
 
-1. Ouvrir **Paramètres > Modules complémentaires > Boutique des modules complémentaires**.
+1. Ouvrir **Paramètres > Applications > Installer une application** (ou **Paramètres > Modules complémentaires > Boutique des modules complémentaires** selon la version).
 2. Dans le menu à trois points, ouvrir **Dépôts**.
 3. Ajouter :
 
@@ -98,7 +98,7 @@ Il est également possible de l’ajouter manuellement :
    ```
 
 4. Installer **Baby Buddy Dashboard Rework**.
-5. Renseigner l’URL et la clé API de Baby Buddy, puis démarrer l’add-on.
+5. Dans **Configuration**, renseigner l’URL de base de Baby Buddy (sans `/api`) et sa clé API, enregistrer puis démarrer l’add-on.
 
 La [documentation bilingue du Supervisor](baby-buddy-dashboard/DOCS.md) détaille la connexion, le choix de langue, la persistance et les sauvegardes.
 
@@ -110,16 +110,27 @@ Les installations Docker autonomes prennent également en charge `linux/amd64` e
 
 ## Docker Compose
 
+Cloner le dépôt puis créer le fichier de configuration :
+
 ```bash
 cp .env.example .env
-docker compose up -d --build
 ```
 
 Avant le démarrage, remplacer `DASHBOARD_PASSWORD` dans `.env` par un mot de passe unique d'au moins 16 caractères. Les installations autonomes imposent une authentification HTTP Basic ; le navigateur demandera `DASHBOARD_USERNAME` et `DASHBOARD_PASSWORD`.
 
-Cette commande construit votre version depuis le dépôt cloné. Pour utiliser une instance Baby Buddy existante, remplacer `BABY_BUDDY_URL` dans `.env` par une adresse joignable depuis le conteneur.
+Si vous avez déjà une instance Baby Buddy, renseignez `BABY_BUDDY_URL` avec une URL de base joignable depuis le conteneur et `BABY_BUDDY_API_KEY` avec sa clé API. Construisez puis démarrez le dashboard :
 
-Pour démarrer Baby Buddy et le dashboard ensemble :
+```bash
+docker compose up -d --build dashboard
+```
+
+Pour une première installation des deux services, démarrez d’abord Baby Buddy seul :
+
+```bash
+docker compose --profile full up -d babybuddy
+```
+
+Ouvrez Baby Buddy sur le port `8000`, terminez sa configuration et récupérez la clé API. Dans `.env`, conservez `BABY_BUDDY_URL=http://babybuddy:8000` et renseignez `BABY_BUDDY_API_KEY`. Démarrez ensuite les deux services :
 
 ```bash
 docker compose --profile full up -d --build

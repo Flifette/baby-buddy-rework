@@ -76,11 +76,11 @@ The Home Assistant add-on configuration fields follow the language selected in H
 
 > **Important:** Baby Buddy Dashboard Rework does not replace Baby Buddy. A working Baby Buddy instance is required. The community Home Assistant Baby Buddy integration is optional for the Dashboard add-on itself, but required for the example cards, helpers, and HAOS scripts below.
 
-The add-on is not the only way to use Baby Buddy in Home Assistant. A separate [French Home Assistant examples guide](examples/home-assistant/README.md) shows how to build reusable Lovelace forms, input helpers, dynamically selected children, quick-action cards, and activity timers with the community Baby Buddy integration.
+The add-on is not the only way to use Baby Buddy in Home Assistant. A separate [French Home Assistant examples guide](examples/home-assistant/README.md) shows how to build reusable Lovelace forms, input helpers, dynamically selected children, quick-action cards, and activity timers with the community Baby Buddy integration. Check that the guide’s REST sensor lists your children before testing the buttons; its `Authorization` header needs `Token ` before the key.
 
 ## Home Assistant add-on
 
-Before installing the add-on, make sure you already have a working Baby Buddy instance that Home Assistant can reach. You will need its URL and an API key. The separate Home Assistant Baby Buddy integration is **not required** to use this Dashboard add-on.
+The add-on runs on Home Assistant OS with **Home Assistant Core 2026.4.0 or newer**. For a live dashboard, you need a working Baby Buddy instance that Home Assistant can reach, its base URL and a Baby Buddy API key. The separate Home Assistant Baby Buddy integration is **not required** to use this Dashboard add-on.
 
 Add this repository to Home Assistant with one click:
 
@@ -88,7 +88,7 @@ Add this repository to Home Assistant with one click:
 
 Alternatively, add it manually:
 
-1. Open **Settings > Add-ons > Add-on Store**.
+1. Open **Settings > Apps > Install app** (called **Settings > Add-ons > Add-on Store** in older versions).
 2. Open **Repositories** from the three-dot menu.
 3. Add:
 
@@ -97,7 +97,7 @@ Alternatively, add it manually:
    ```
 
 4. Install **Baby Buddy Dashboard Rework**.
-5. Configure the Baby Buddy URL and API key, then start the add-on.
+5. In **Configuration**, enter the Baby Buddy base URL (not its `/api` path) and API key, then save and start the add-on.
 
 The add-on's bilingual [Supervisor documentation](baby-buddy-dashboard/DOCS.md) explains its connection, language, persistence, and backup settings.
 
@@ -109,18 +109,27 @@ Standalone Docker installations also support `linux/amd64` and `linux/arm64`. Th
 
 ## Docker Compose
 
-Clone this repository, create the environment file, and build the dashboard from the checked-out source:
+Clone this repository and create the environment file:
 
 ```bash
 cp .env.example .env
-docker compose up -d --build
 ```
 
 Before starting, replace `DASHBOARD_PASSWORD` in `.env` with a unique password of at least 16 characters. Standalone installations require HTTP Basic authentication; your browser will ask for `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD`.
 
-For an existing Baby Buddy server, set `BABY_BUDDY_URL` in `.env` to an address reachable from the container.
+If you already run Baby Buddy, set `BABY_BUDDY_URL` to a base URL reachable from the dashboard container and replace `BABY_BUDDY_API_KEY` with your Baby Buddy token. Then build and start the dashboard:
 
-To run Baby Buddy and the dashboard together:
+```bash
+docker compose up -d --build dashboard
+```
+
+To run both services on a fresh install, first start just Baby Buddy:
+
+```bash
+docker compose --profile full up -d babybuddy
+```
+
+Open Baby Buddy on port `8000`, finish its first-time setup and get your API key. In `.env`, leave `BABY_BUDDY_URL=http://babybuddy:8000` and set `BABY_BUDDY_API_KEY` to that key. Then start the full stack:
 
 ```bash
 docker compose --profile full up -d --build
