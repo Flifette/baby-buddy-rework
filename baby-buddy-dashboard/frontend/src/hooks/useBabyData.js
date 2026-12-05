@@ -210,6 +210,7 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
     stockFeedings: stock?.stockFeedings || mock?.feedings || EMPTY,
     stockPumping: stock?.stockPumping || EMPTY,
     milkWaste: data.milkWaste || EMPTY,
+    milkWasteHistory: data.milkWasteHistory || data.milkWaste || EMPTY,
     notes: data.notes || EMPTY,
     timers: mock?.timers || timersByChild.get(child?.id) || EMPTY,
     loading: !config || (!demo && !offline && !childrenReady),

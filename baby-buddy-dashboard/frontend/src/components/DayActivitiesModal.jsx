@@ -10,10 +10,13 @@ import {
   parseDuration,
 } from "../utils/formatters";
 import { useUnits } from "../utils/units";
+import { useDisplayUnits } from "../utils/displayUnits";
+import { isLiquidFeeding } from "../utils/displayUnitPreferences";
 import { useLanguage } from "../utils/i18n";
 
 export default function DayActivitiesModal({ day, type, data, onEditEntry, onClose }) {
   const units = useUnits();
+  const displayUnits = useDisplayUnits();
   const { language, locale, t } = useLanguage();
 
   const getIcon = () => {
@@ -53,7 +56,8 @@ case "tummy": return <Icons.BabyCrawl />;
     }
 
     if (type === "feeding") {
-      const timeline = toFeedingTimeline(data, units.volume, language);
+      const timeline = toFeedingTimeline(data, units.volume, language, (amount, entry) =>
+        isLiquidFeeding(entry) ? displayUnits.format("volume", amount) : null);
       return (
         <div style={{ display: "flex", flexDirection: "column" }}>
           {timeline.map((f, i, arr) => (

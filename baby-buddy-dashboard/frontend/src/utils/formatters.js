@@ -74,53 +74,101 @@ export function formatDuration(durationStr, language = "fr") {
   return `${hours} ${translate("unit.hourShort", {}, language)}${minutes ? ` ${minutes} ${translate("unit.minuteShort", {}, language)}` : ""}`;
 }
 
-export function applyMilkWasteToFeedings(feedings = [], milkWaste = []) {
-  const adjusted = feedings.map((entry) => ({
-    ...entry,
-    _originalEntry: entry,
-    _originalAmount: entry.amount,
-    _milkWasteAmount: 0,
-    amount: isDirectBreastfeeding(entry) ? null : (entry.amount == null ? entry.amount : Number(entry.amount || 0)),
-  }));
-
-  const wasteEntries = milkWaste
-    .filter((entry) => entry?.time && Number(entry.amount || 0) > 0)
-    .slice()
-    .sort((left, right) => new Date(left.time) - new Date(right.time));
-
-  const bottleFeedingsByDay = new Map();
-  for (const entry of adjusted) {
-    if (entry.type !== "breast milk" || entry.method !== "bottle" || !(Number(entry.amount) > 0)) continue;
-    const value = entry.end || entry.start;
-    const timestamp = new Date(value).getTime();
-    if (!Number.isFinite(timestamp)) continue;
-    const day = entryDateStr(value);
-    if (!bottleFeedingsByDay.has(day)) bottleFeedingsByDay.set(day, []);
-    bottleFeedingsByDay.get(day).push({ entry, timestamp });
-  }
-  for (const candidates of bottleFeedingsByDay.values()) {
-    candidates.sort((left, right) => right.timestamp - left.timestamp);
-  }
-
-  wasteEntries.forEach((waste) => {
-    let remaining = Number(waste.amount || 0);
-    const wasteTime = new Date(waste.time).getTime();
-    const wasteDay = entryDateStr(waste.time);
-    for (const { entry, timestamp } of bottleFeedingsByDay.get(wasteDay) ?? []) {
-      if (remaining <= 0) break;
-      if (timestamp > wasteTime) continue;
-      const available = Number(entry.amount || 0);
-      const deducted = Math.min(available, remaining);
-      entry.amount = available - deducted;
-      entry._milkWasteAmount += deducted;
-      remaining -= deducted;
-    }
-  });
-
-  return adjusted;
+function positiveSafeId(value) {
+  const id = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-export function toFeedingTimeline(feedings, volumeUnit = "mL", language = "fr") {
+function deductMilk(bottle, amount) {
+  const deducted = Math.min(bottle.remaining, amount);
+  bottle.remaining -= deducted;
+  bottle.deducted += deducted;
+  return deducted;
+}
+
+export function applyMilkWasteToFeedings(feedings = [], milkWaste = [], { history = feedings } = {}) {
+  const feedingKey = (entry) => positiveSafeId(entry.id) ?? entry;
+  const childId = (entry) => positiveSafeId(entry.child?.id ?? entry.child);
+  const legacyKey = (child, date) => (child ?? "") + ":" + localDateKey(date);
+
+  // Allocate against complete history, with freshly loaded visible entries taking priority.
+  const allFeedings = new Map();
+  for (const entry of history) allFeedings.set(feedingKey(entry), entry);
+  for (const entry of feedings) allFeedings.set(feedingKey(entry), entry);
+  const bottles = new Map();
+  for (const [key, entry] of allFeedings) {
+    const amount = measurableFeedingAmount(entry);
+    if (entry.type !== "breast milk" || entry.method !== "bottle" || !Number.isFinite(amount) || amount <= 0) continue;
+    bottles.set(key, { entry, child: childId(entry), remaining: amount, deducted: 0, order: bottles.size });
+  }
+
+  const legacyByDay = new Map();
+  for (const waste of milkWaste) {
+    const amount = Number(waste?.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const child = childId(waste);
+    if (Object.hasOwn(waste, "feeding_id")) {
+      // Null or invalid links deliberately do not enter the legacy date allocator.
+      const id = waste.feeding_id;
+      const target = Number.isSafeInteger(id) && id > 0 ? bottles.get(id) : null;
+      if (target && child !== null && target.child === child) deductMilk(target, amount);
+      continue;
+    }
+
+    if (!waste.time) continue;
+    const date = new Date(waste.time);
+    const timestamp = date.getTime();
+    if (!Number.isFinite(timestamp)) continue;
+    const key = legacyKey(child, date);
+    if (!legacyByDay.has(key)) legacyByDay.set(key, { candidates: [], wastes: [] });
+    legacyByDay.get(key).wastes.push({ timestamp, amount });
+  }
+
+  if (legacyByDay.size) {
+    for (const bottle of bottles.values()) {
+      const time = bottle.entry.end || bottle.entry.start;
+      if (bottle.remaining <= 0 || !time) continue;
+      const date = new Date(time);
+      const timestamp = date.getTime();
+      if (!Number.isFinite(timestamp)) continue;
+      legacyByDay.get(legacyKey(bottle.child, date))?.candidates.push({ timestamp, bottle });
+    }
+    for (const { candidates, wastes } of legacyByDay.values()) {
+      if (!candidates.length) continue;
+      // Sweep through the day once. Newest preceding bottles are on top;
+      // ties keep the original bottle order, as in the legacy sort.
+      candidates.sort((left, right) => left.timestamp - right.timestamp || right.bottle.order - left.bottle.order);
+      wastes.sort((left, right) => left.timestamp - right.timestamp);
+      const available = [];
+      let next = 0;
+      for (const waste of wastes) {
+        while (next < candidates.length && candidates[next].timestamp <= waste.timestamp) {
+          available.push(candidates[next++].bottle);
+        }
+        let remaining = waste.amount;
+        while (remaining > 0 && available.length) {
+          const bottle = available.at(-1);
+          remaining -= deductMilk(bottle, remaining);
+          if (bottle.remaining <= 0) available.pop();
+        }
+      }
+    }
+  }
+
+  return feedings.map((entry) => {
+    const bottle = bottles.get(feedingKey(entry));
+    const allocation = bottle?.entry === entry ? bottle : null;
+    return {
+      ...entry,
+      _originalEntry: entry,
+      _originalAmount: entry.amount,
+      _milkWasteAmount: allocation?.deducted ?? 0,
+      amount: isDirectBreastfeeding(entry) ? null : (allocation?.remaining ?? (entry.amount == null ? entry.amount : Number(entry.amount || 0))),
+    };
+  });
+}
+
+export function toFeedingTimeline(feedings, volumeUnit = "mL", language = "fr", formatEntryVolume) {
   const methodLabels = {
     bottle: translate("feeding.method.bottle", {}, language),
     "left breast": translate("feeding.method.leftBreast", {}, language),
@@ -136,14 +184,15 @@ export function toFeedingTimeline(feedings, volumeUnit = "mL", language = "fr") 
     "solid food": translate("feeding.type.solidFood", {}, language),
   };
 
-  const formatAmount = (amount) => typeof volumeUnit === "function" ? volumeUnit(amount) : `${amount} ${volumeUnit}`;
+  const formatAmount = (amount, entry) => formatEntryVolume?.(amount, entry) ??
+    (typeof volumeUnit === "function" ? volumeUnit(amount) : `${amount} ${volumeUnit}`);
   return feedings.map((f) => {
     const amount = measurableFeedingAmount(f);
     const hasAmount = !isDirectBreastfeeding(f) && (f.amount != null || f._originalAmount != null);
-    const wasteLabel = Number(f._milkWasteAmount || 0) > 0 ? ` · ${translate("feeding.wasteSuffix", { amount: formatAmount(f._milkWasteAmount) }, language)}` : "";
+    const wasteLabel = Number(f._milkWasteAmount || 0) > 0 ? ` · ${translate("feeding.wasteSuffix", { amount: formatAmount(f._milkWasteAmount, f) }, language)}` : "";
     return {
       time: formatTime(f.end || f.start, language),
-      label: `${hasAmount ? formatAmount(amount) : ""} ${methodLabels[f.method] || typeLabels[f.type] || f.method || f.type || ""}${wasteLabel}`.trim() || translate("activity.feeding", {}, language),
+      label: `${hasAmount ? formatAmount(amount, f) : ""} ${methodLabels[f.method] || typeLabels[f.type] || f.method || f.type || ""}${wasteLabel}`.trim() || translate("activity.feeding", {}, language),
       detail: timeAgo(f.end || f.start, language),
       amount,
       type: f.type,

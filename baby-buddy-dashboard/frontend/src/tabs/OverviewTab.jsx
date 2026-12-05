@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   BarChart,
   Bar,
@@ -30,22 +30,32 @@ import {
   applyMilkWasteToFeedings,
 } from "../utils/formatters";
 import { useUnits, formatVolume } from "../utils/units";
+import { useDisplayUnits } from "../utils/displayUnits";
+import { canDisplayFeedingVolume, isLiquidFeeding } from "../utils/displayUnitPreferences";
 import { useLanguage } from "../utils/i18n";
 import { measurableFeedingAmount } from "../utils/feedings";
 import { calculateCurrentMilkStock } from "../utils/milkStock";
 
 const COLLAPSED_COUNT = 2;
 
-export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRaw, sleepEntries, weeklySleep, changes, tummyTimes, weeklyTummyTimes, pumping = [], stockFeedings = [], stockPumping = [], milkWaste = [], period = "week", onEditEntry, visibleTiles = {} }) {
+export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRaw, sleepEntries, weeklySleep, changes, tummyTimes, weeklyTummyTimes, pumping = [], stockFeedings = [], stockPumping = [], milkWaste = [], milkWasteHistory = milkWaste, period = "week", onEditEntry, visibleTiles = {} }) {
   const units = useUnits();
+  const displayUnits = useDisplayUnits();
   const { language, locale, t } = useLanguage();
   const [expanded, setExpanded] = useState({});
   const [dayModal, setDayModal] = useState(null);
   const [selectedBar, setSelectedBar] = useState(null);
   const toggle = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const netFeedings = applyMilkWasteToFeedings(feedings, milkWaste);
-  const feedingTimeline = toFeedingTimeline(netFeedings, formatVolume, language);
+  const netFeedings = useMemo(() =>
+    applyMilkWasteToFeedings(feedings, milkWasteHistory, { history: stockFeedings }),
+  [feedings, milkWasteHistory, stockFeedings]);
+  const displayMilkVolume = (value) => displayUnits.format("volume", value) ?? formatVolume(value);
+  const displayFeedingVolume = (value, entry) => isLiquidFeeding(entry) ? displayUnits.format("volume", value) : null;
+  const displayFeedingTotals = canDisplayFeedingVolume(feedings);
+  const formatFeedingTotal = (value) => displayFeedingTotals ? displayUnits.format("volume", value) : null;
+  const feedingTimeline = toFeedingTimeline(netFeedings, formatVolume, language, displayFeedingVolume);
+  const selectedFeedingVolume = selectedBar?.type === "feeding" ? formatFeedingTotal(selectedBar.value) : null;
   const diaperTimeline = toDiaperTimeline(changes, language);
   const sleepBlocks = toSleepBlocks(sleepEntries, language);
   const weeklyFeedings = aggregateByPeriod(netFeedings, "feeding", period, [], language);
@@ -69,7 +79,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
       const side = p.notes?.match(/^(?:Sein|Breast)\s*:\s*([^—]+)/i)?.[1]?.trim();
       return { entry: p,
         time: date ? date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : "—",
-        label: `${formatVolume(Number(p.amount || 0))} ${t("activity.pumping")}${side ? ` · ${side}` : ""}`,
+        label: `${displayMilkVolume(Number(p.amount || 0))} ${t("activity.pumping")}${side ? ` · ${side}` : ""}`,
         detail: date ? date.toLocaleDateString(locale) : "",
       };
     });
@@ -125,7 +135,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Bottle />}
             label={t("activity.feeding")}
-            value={hasFeedingVolume ? formatVolume(totalFeeding) : `${feedings.length}`}
+            value={hasFeedingVolume ? (formatFeedingTotal(totalFeeding) ?? formatVolume(totalFeeding)) : `${feedings.length}`}
             sub={t("overview.feedingsCount", { count: feedings.length })}
             color={colors.feeding}
           />
@@ -152,7 +162,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Pump />}
             label={t("overview.pumping")}
-            value={formatVolume(totalPumping)}
+            value={displayMilkVolume(totalPumping)}
             sub={t("overview.pumpingCount", { count: pumping.length })}
             color={colors.pumping}
           />
@@ -202,7 +212,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                       <CartesianGrid strokeDasharray="3 3" stroke="#252836" vertical={false} />
                       <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} />
                       <YAxis hide />
-                      <Tooltip content={<CustomTooltip />} />
+                      <Tooltip content={<CustomTooltip formatValue={formatFeedingTotal} />} />
                       <Bar dataKey="amount" fill={colors.feeding} radius={[6, 6, 0, 0]} opacity={0.85} cursor="pointer" />
                     </BarChart>
                   </ResponsiveContainer>
@@ -210,8 +220,8 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                 {selectedBar?.type === "feeding" && (
                   <ChartDetailBar
                     label={selectedBar.label}
-                    value={selectedBar.value}
-                    unit={units.volume}
+                    value={selectedFeedingVolume ?? selectedBar.value}
+                    unit={selectedFeedingVolume === null ? units.volume : ""}
                     color={colors.feeding}
                     onViewEntries={() => openDayModal(selectedBar.label, selectedBar.dateKey, "feeding")}
                     onDismiss={() => setSelectedBar(null)}
@@ -366,13 +376,13 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                   </button>
                 )}
                 <div style={{ marginTop: 16, display: "flex", gap: 12, padding: "12px 16px", borderRadius: 12, background: "var(--bg)", border: "1px solid var(--border)" }}>
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.pumping }}>{formatVolume(totalPumping)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.pumped")}</div></div>
+                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.pumping }}>{displayMilkVolume(totalPumping)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.pumped")}</div></div>
                   <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.feeding }}>{formatVolume(totalPumpingConsumed)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.breastMilkBottle")}</div></div>
+                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.feeding }}>{displayMilkVolume(totalPumpingConsumed)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.breastMilkBottle")}</div></div>
                   <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.milkWaste }}>{formatVolume(totalMilkWaste)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.notConsumed")}</div></div>
+                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.milkWaste }}>{displayMilkVolume(totalMilkWaste)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.notConsumed")}</div></div>
                   <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: currentMilkStock < 0 ? "var(--error-color)" : colors.growth }}>{formatVolume(currentMilkStock)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.estimatedStock")}</div></div>
+                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: currentMilkStock < 0 ? "var(--error-color)" : colors.growth }}>{displayMilkVolume(currentMilkStock)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.estimatedStock")}</div></div>
                 </div>
               </div>
             ) : (

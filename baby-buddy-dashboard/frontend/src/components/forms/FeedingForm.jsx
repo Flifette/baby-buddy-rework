@@ -5,6 +5,7 @@ import { colors } from "../../utils/colors";
 import { useUnits } from "../../utils/units";
 import { useLanguage } from "../../utils/i18n";
 import { feedingApiErrorInfo } from "../../utils/formValidation";
+import { feedingDiagnosticContext } from "../../utils/feedingDiagnostics";
 import {
   feedingAmountForPayload, feedingPatchPayload, isDirectBreastfeeding, shiftFeedingEndExactly,
   toFeedingLocalDatetime, validateFeedingTiming,
@@ -40,10 +41,15 @@ function FeedingDiagnostics({ issue, t }) {
   const [copyStatus, setCopyStatus] = useState(null);
   const prefix = "form.feeding.diagnostics.";
   const fields = issue.fields.filter((field) => Object.hasOwn(FIELD_LABELS, field));
+  const { operation, stage, offsets } = issue.diagnostic;
   const lines = [
     t(prefix + "reason") + ": " + issue.key.split(".").at(-1),
     ...(issue.status ? [t(prefix + "status") + ": " + issue.status] : []),
     ...(fields.length ? [t(prefix + "fields") + ": " + fields.map((field) => t(FIELD_LABELS[field])).join(", ")] : []),
+    `${t(prefix + "operation")}: ${t(prefix + "operation." + operation)}`,
+    `${t(prefix + "stage")}: ${t(prefix + "stage." + stage)}`,
+    ...offsets.map(({ field, offset, source }) =>
+      `${t(prefix + "offset")} (${t(FIELD_LABELS[field])}, ${t(prefix + source)}): ${offset}`),
   ];
   const diagnostic = lines.join("\n");
   const copy = async () => {
@@ -102,7 +108,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
       await api.deleteFeeding(entry.id);
       onDone();
     } catch (requestError) {
-      setIssue(feedingApiErrorInfo(requestError));
+      setIssue({ ...feedingApiErrorInfo(requestError), diagnostic: feedingDiagnosticContext("delete", "request") });
       setSaving(false);
     }
   };
@@ -112,16 +118,24 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
     if (saving) return;
     clearIssue();
     const draft = { type, method, amount, start, end, notes, originalStart, originalEnd, shiftedEnd };
+    const operation = isEdit ? "edit" : timerId ? "timer" : "create";
     const timing = validateFeedingTiming(entry, draft, timerId);
     if (timing.error) {
-      setIssue({ key: timing.error, fields: timing.field ? [timing.field] : [], status: null });
+      setIssue({
+        key: timing.error, fields: timing.field ? [timing.field] : [], status: null,
+        diagnostic: feedingDiagnosticContext(operation, "form"),
+      });
       return;
     }
+    let diagnostic = feedingDiagnosticContext(operation, "request");
     setSaving(true);
     try {
       if (isEdit) {
         const data = feedingPatchPayload(entry, draft, timing);
-        if (Object.keys(data).length > 0) await api.updateFeeding(entry.id, data);
+        if (Object.keys(data).length > 0) {
+          diagnostic = feedingDiagnosticContext(operation, "request", { payload: data, entry });
+          await api.updateFeeding(entry.id, data);
+        }
       } else {
         const data = { type, method, amount: feedingAmountForPayload(method, amount) };
         if (notes.trim()) data.notes = notes.trim();
@@ -131,11 +145,12 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
         } else {
           Object.assign(data, timing.dates);
         }
+        diagnostic = feedingDiagnosticContext(operation, "request", { payload: data });
         await api.createFeeding(data);
       }
       onDone();
     } catch (requestError) {
-      setIssue(feedingApiErrorInfo(requestError));
+      setIssue({ ...feedingApiErrorInfo(requestError), diagnostic });
       setSaving(false);
     }
   };
@@ -203,7 +218,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
           />
         </FormField>
         {issue && <div id={errorId}><FormError>{t(issue.key)}</FormError></div>}
-        {issue && (issue.status || issue.fields.length > 0) && <FeedingDiagnostics issue={issue} t={t} />}
+        {issue && <FeedingDiagnostics issue={issue} t={t} />}
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving}>
           {saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving} onConfirm={remove} />}</div>

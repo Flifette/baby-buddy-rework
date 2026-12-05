@@ -134,9 +134,10 @@ export function feedingApiErrorInfo(error) {
     if (!matches.length) continue;
     if (rule.fields) rule.fields.forEach((field) => knownFields.add(field));
     else for (const entry of matches) {
-      const field = entry.field === "end" || /^end time\b/.test(normalizeValidationMessage(entry.message))
-        ? "end" : "start";
-      knownFields.add(field);
+      if (entry.field) continue;
+      const namedTimeField = /^(start|end) time\b/.exec(normalizeValidationMessage(entry.message))?.[1];
+      // A non-field future rejection doesn't tell us which instant is wrong.
+      if (namedTimeField) knownFields.add(namedTimeField);
     }
     return { key: rule.key, fields: fields(), status };
   }
