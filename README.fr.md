@@ -39,11 +39,12 @@ Mais je tiens surtout à adresser cent millions de mercis à [herveaurel/HomeAss
 - Suivi des repas, sommeils, changes, tirages, temps sur le ventre, mesures et notes
 - Allaitement au sein sans volume inventé ni déduction du stock, affiché séparément des repas mesurés dans les graphiques Croissance
 - Périodes, graphiques, cartes et préférences configurables
+- Choix des unités d’affichage par mesure depuis la roue crantée, sans modifier les relevés Baby Buddy
 - Stock estimé de lait maternel et occurrences indépendantes de lait non bu
 - Interface complète en français et en anglais avec choix de langue mémorisé
 - Traduction des données Baby Buddy, dates, graphiques, formulaires et infobulles
 
-Le lait non bu est propre au dashboard et persiste dans `/data/milk-waste.json`. Il réduit la quantité réellement bue, sans créer de second repas Baby Buddy et sans provoquer une seconde déduction du stock.
+Le lait non bu est propre au dashboard et persiste dans `/data/milk-waste.json`. Rattaché à un biberon, il réduit la quantité réellement bue, même si le reste est saisi après minuit. Il ne crée pas de second repas dans Baby Buddy et ne réduit pas le stock une seconde fois.
 
 Consultez le [journal des modifications](baby-buddy-dashboard/CHANGELOG.md) pour les nouveautés et la [documentation de l’add-on](baby-buddy-dashboard/DOCS.md) pour les horaires de repas ou les enregistrements interrompus.
 

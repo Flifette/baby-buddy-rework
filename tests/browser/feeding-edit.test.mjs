@@ -7,9 +7,10 @@ const engines = [
   { name: "Mobile Chromium", browserType: chromium, device: devices["Pixel 7"], language: "en" },
   { name: "Mobile WebKit", browserType: webkit, device: devices["iPhone 13"], language: "fr" },
 ];
+const testTimeout = (Number(process.env.BABY_BUDDY_TEST_BACKEND_STARTUP_MS) || 30_000) + 60_000;
 
 for (const { name, browserType, device, language } of engines) {
-  test(`${name} saves a past bottle in UTC and keeps an edited feeding's exact start`, { timeout: 90_000 }, async (t) => {
+  test(`${name} saves a past bottle in UTC and keeps an edited feeding's exact start`, { timeout: testTimeout }, async (t) => {
     const { state, url } = await startFixture(t);
     const exactStart = "2026-10-07T20:45:13.125Z";
     const privateText = "PRIVATE_FIXTURE_NOTE_DO_NOT_SHOW";
@@ -60,7 +61,11 @@ for (const { name, browserType, device, language } of engines) {
       }]);
 
       await add.getByText(french ? "Détails techniques" : "Technical details", { exact: true }).tap();
-      assert.match(await add.locator("pre").innerText(), french ? /Statut HTTP: 400\nChamps: Début/ : /HTTP status: 400\nFields: Start/);
+      const createDetails = await add.locator("pre").innerText();
+      assert.match(createDetails, french ? /Statut HTTP: 400\nChamps: Début/ : /HTTP status: 400\nFields: Start/);
+      assert.match(createDetails, french ? /Opération: Ajouter un repas/ : /Action: Create a feeding/);
+      assert.match(createDetails, french ? /\(Début, envoyé\): UTC\+02:00/ : /\(Start, submitted\): UTC\+02:00/);
+      assert.doesNotMatch(createDetails, /2026-10-07|22:21|PRIVATE_FIXTURE/);
       assert.equal((await add.textContent()).includes(privateText), false);
 
       state.feedingRejection = null;
@@ -78,11 +83,44 @@ for (const { name, browserType, device, language } of engines) {
       const edit = page.getByRole("dialog", { name: french ? "Modifier le repas" : "Edit feeding", exact: true });
       const editDates = edit.locator('input[type="datetime-local"]');
       assert.equal(await editDates.nth(0).inputValue(), "2026-10-07T22:45");
+      const editSave = edit.getByRole("button", { name: french ? "Modifier le repas" : "Edit feeding", exact: true });
+      await editDates.nth(1).fill("2026-10-07T22:40");
+      await editSave.tap();
+      await edit.getByRole("alert").waitFor();
+      assert.match(await edit.locator("pre").textContent(), french ? /rien envoyé/ : /not sent/);
+      assert.equal(state.feedingPatches.length, 0);
+
       await editDates.nth(1).fill("2026-10-07T22:55");
-      await edit.getByRole("button", { name: french ? "Modifier le repas" : "Edit feeding", exact: true }).tap();
+      state.feedingPatchRejection = { non_field_errors: ["Date/time can not be in the future."], notes: [privateText] };
+      await editSave.tap();
+      await edit.getByRole("alert").filter({ hasText: french ? /heure de repas dans le futur/ : /feeding time in the future/ }).waitFor();
+      assert.equal(await editDates.nth(0).getAttribute("aria-invalid"), null);
+      assert.equal(await editDates.nth(1).getAttribute("aria-invalid"), null);
+      const editDetails = await edit.locator("pre").textContent();
+      assert.match(editDetails, french ? /Opération: Modifier un repas/ : /Action: Edit a feeding/);
+      assert.match(editDetails, french ? /\(Début, inchangé\): UTC\+02:00/ : /\(Start, unchanged\): UTC\+02:00/);
+      assert.match(editDetails, french ? /\(Fin, envoyé\): UTC\+02:00/ : /\(End, submitted\): UTC\+02:00/);
+      assert.doesNotMatch(editDetails, /2026-10-07|22:55|PRIVATE_FIXTURE/);
+
+      state.feedingPatchRejection = null;
+      await editSave.tap();
       await edit.waitFor({ state: "hidden" });
-      assert.deepEqual(state.feedingPatches, [{ end: "2026-10-07T20:55:00.000Z" }]);
+      assert.deepEqual(state.feedingPatches, Array(2).fill({ end: "2026-10-07T20:55:00.000Z" }));
       assert.equal(state.feeding.start, exactStart);
+
+      const otherDevice = await browser.newContext({ ...device, timezoneId: "America/Sao_Paulo" });
+      try {
+        const otherPage = await otherDevice.newPage();
+        await otherPage.clock.setFixedTime(new Date("2026-10-07T21:00:00Z"));
+        await otherPage.addInitScript((lang) => localStorage.setItem("baby-buddy-language", lang), language);
+        await otherPage.goto(url, { waitUntil: "domcontentloaded" });
+        await otherPage.locator(".entry-clickable").getByText(french ? "Sein gauche" : "Left breast", { exact: true }).tap();
+        const otherDates = otherPage.getByRole("dialog").locator('input[type="datetime-local"]');
+        assert.equal(await otherDates.nth(0).inputValue(), "2026-10-07T17:45");
+        assert.equal(await otherDates.nth(1).inputValue(), "2026-10-07T17:55");
+      } finally {
+        await otherDevice.close();
+      }
       assert.deepEqual(pageErrors, []);
     } finally {
       await browser.close();

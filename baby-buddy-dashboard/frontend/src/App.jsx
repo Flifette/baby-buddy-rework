@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useBabyData } from "./hooks/useBabyData";
 import { useTimers } from "./hooks/useTimers";
 import { UnitContext } from "./utils/units";
+import { DisplayUnitsContext, useDisplayUnitSettings } from "./utils/displayUnits";
 import { PERIODS, PeriodContext } from "./utils/period";
 import { Icons } from "./components/Icons";
 import { colors } from "./utils/colors";
@@ -23,6 +24,7 @@ import PumpingForm from "./components/forms/PumpingForm";
 import MilkWasteForm from "./components/forms/MilkWasteForm";
 import TimerButton from "./components/TimerButton";
 import Modal from "./components/Modal";
+import DashboardSettings from "./components/DashboardSettings";
 import { useLanguage } from "./utils/i18n";
 import { timerTypeFromName } from "./utils/timerAppearance";
 import { localDatetimeToApi } from "./utils/datetime";
@@ -147,6 +149,7 @@ function TimerElapsed({ start, label, onEdit, disabled }) {
 
 function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, setPeriod, day, setDay, modal, setModal, showActions, setShowActions, expandedGroup, setExpandedGroup, showTimerPicker, setShowTimerPicker, editingTimerId, setEditingTimerId, tileVisibility, setTileVisibility, showTileSettings, setShowTileSettings }) {
   const { language, locale, setLanguage, t } = useLanguage();
+  const displayUnits = useDisplayUnitSettings();
   const data = { ...rawData };
   ["children", "feedings", "weeklyFeedings", "sleepEntries", "weeklySleep", "changes", "tummyTimes", "weeklyTummyTimes", "temperatures", "weights", "heights", "monthlyFeedings", "monthlySleep", "pumping", "stockFeedings", "stockPumping", "milkWaste", "notes"].forEach((key) => {
     if (!Array.isArray(data[key])) data[key] = [];
@@ -164,6 +167,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
     ? t(data.lastSync ? "common.syncStale" : "common.connectionError")
     : data.failedSections?.length ? t("common.syncPartial") : null;
   return (
+    <DisplayUnitsContext.Provider value={displayUnits.preferences}>
     <UnitContext.Provider value={data.unitSystem}><PeriodContext.Provider value={{ period, setPeriod }}>
     <div className="app">
       {/* Header */}
@@ -329,6 +333,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
             stockFeedings={data.stockFeedings}
             stockPumping={data.stockPumping}
             milkWaste={data.milkWaste}
+            milkWasteHistory={data.milkWasteHistory}
             period={period}
             visibleTiles={tileVisibility.overview}
             onEditEntry={(type, entry) => setModal({ type, entry })}
@@ -349,6 +354,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
             stockFeedings={data.stockFeedings}
             stockPumping={data.stockPumping}
             milkWaste={data.milkWaste}
+            milkWasteHistory={data.milkWasteHistory}
             period={period}
             visibleTiles={tileVisibility.growth}
             onEditEntry={(type, entry) => setModal({ type, entry })}
@@ -375,22 +381,12 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       </main>
 
       {showTileSettings && (
-        <Modal title={t("settings.title")} onClose={() => setShowTileSettings(false)}>
-          {[
-            ["overview", ["feedingSummary", "sleepSummary", "diaperSummary", "pumpingSummary", "feedings", "sleep", "diapers", "pumping", "tummy"]],
-            ["growth", ["measurements", "feedingSummary", "milkWasteSummary", "sleepSummary", "tummySummary", "feedingChart", "sleepChart", "tummyChart", "weightChart", "heightChart", "milkStock"]],
-          ].map(([view, items]) => (
-            <section key={view} className="tile-settings-section">
-              <h3>{t(`nav.${view}`)}</h3>
-              {items.map((key) => (
-                <label key={key} className="tile-setting-row">
-                  <input type="checkbox" checked={tileVisibility[view][key] !== false} onChange={(event) => setTileVisibility((prev) => ({ ...prev, [view]: { ...prev[view], [key]: event.target.checked } }))} />
-                  <span>{t(`settings.${view}.${key}`)}</span>
-                </label>
-              ))}
-            </section>
-          ))}
-        </Modal>
+        <DashboardSettings
+          onClose={() => setShowTileSettings(false)}
+          tileVisibility={tileVisibility}
+          setTileVisibility={setTileVisibility}
+          displayUnits={displayUnits}
+        />
       )}
 
       {/* Quick Action FAB */}
@@ -557,5 +553,6 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       )}
     </div>
       </PeriodContext.Provider></UnitContext.Provider>
+    </DisplayUnitsContext.Provider>
   );
 }

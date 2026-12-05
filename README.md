@@ -38,7 +38,8 @@ Above all, I want to offer a hundred million thanks to [herveaurel/HomeAssistant
 - Feeding, sleep, diaper, pumping, tummy-time, measurement, and note tracking
 - Direct breastfeeding without an invented volume or milk-stock deduction, displayed separately from measured feedings in Growth charts
 - Configurable periods, charts, cards, and per-browser preferences
-- Estimated breast-milk stock and dashboard-only uneaten-milk occurrences
+- Optional per-measurement display units from the settings gear, without changing Baby Buddy records
+- Estimated breast-milk stock and uneaten milk you can link to a bottle, even after midnight
 - Complete French and English interface with a persistent language selector
 - Localized Baby Buddy activity data, dates, charts, forms, and tooltips
 

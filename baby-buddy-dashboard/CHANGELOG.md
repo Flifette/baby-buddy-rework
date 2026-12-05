@@ -1,5 +1,29 @@
 # Changelog
 
+# 1.7.2
+
+## Français
+
+- La roue crantée sépare les réglages en trois onglets : Aperçu, Croissance et Unités d’affichage.
+
+## English
+
+- The settings gear groups options under three tabs: Overview, Growth and Display units.
+
+# 1.7.1
+
+## Français
+
+- La roue crantée permet de choisir les unités d’affichage du poids, de la taille, de la température et du lait pour ce navigateur. Les formulaires et les relevés Baby Buddy ne sont pas modifiés.
+- Si un repas ne s’enregistre pas, les détails à copier distinguent la vérification locale de la requête serveur et indiquent les décalages UTC du navigateur sans révéler les horaires. Si Baby Buddy ne précise pas quel horaire est en cause, aucun champ n’est surligné à tort.
+- Le lait non bu peut être rattaché au bon biberon, même après minuit. Il corrige la quantité bue de ce repas quelle que soit la période affichée, sans toucher au stock.
+
+## English
+
+- The settings gear lets you choose display units for weight, length, temperature and milk in this browser without changing entry forms or Baby Buddy records.
+- When a feeding won’t save, the copyable details distinguish a local check from a server request and show the browser’s UTC offsets without revealing the actual times. If Baby Buddy doesn’t name a time field, the form no longer highlights one by guesswork.
+- You can link uneaten milk to its bottle, even after midnight. It adjusts what was drunk for that feeding in every period, without changing stock.
+
 # 1.7.0
 
 ## Français

@@ -7,6 +7,7 @@ import { Icons } from "./Icons";
 import { colors } from "../utils/colors";
 import { formatTime } from "../utils/formatters";
 import { formatVolume } from "../utils/units";
+import { useDisplayUnits } from "../utils/displayUnits";
 import { usePeriod } from "../utils/period";
 import { useLanguage } from "../utils/i18n";
 import { calculateCurrentMilkStock } from "../utils/milkStock";
@@ -43,6 +44,9 @@ function FixedTimeBar({ x = 0, y = 0, width = 0, height = 0, fill, value }) {
 export default function MilkStock({ pumping = [], feedings = [], stockPumping = [], stockFeedings = [], milkWaste = [], onEditWaste }) {
   const { period } = usePeriod();
   const { language, locale, t } = useLanguage();
+  const displayUnits = useDisplayUnits();
+  const formatStockVolume = (value) => displayUnits.format("volume", value);
+  const displayStockVolume = (value) => formatStockVolume(value) ?? formatVolume(value);
   const [selectedBar, setSelectedBar] = useState(null);
 
   useEffect(() => setSelectedBar(null), [period]);
@@ -111,10 +115,10 @@ export default function MilkStock({ pumping = [], feedings = [], stockPumping = 
   return (
     <SectionCard title={t("stock.title")} icon={<Icons.Pump />} color={colors.pumping}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(90px, 1fr))", gap: 12, marginBottom: 14, textAlign: "center" }}>
-        <div><strong style={{ color: colors.pumping }}>{formatVolume(result.tire)}</strong><br /><small>{t("stock.pumped")}</small></div>
-        <div><strong style={{ color: colors.feeding }}>{formatVolume(result.consomme)}</strong><br /><small>{t("stock.breastMilkBottle")}</small></div>
-        <div><strong style={{ color: colors.milkWaste }}>{formatVolume(result.jete)}</strong><br /><small>{t("stock.notConsumed")}</small></div>
-        <div><strong style={{ color: result.stock < 0 ? "var(--error-color)" : colors.growth }}>{formatVolume(result.stock)}</strong><br /><small>{t("stock.estimated")}</small></div>
+        <div><strong style={{ color: colors.pumping }}>{displayStockVolume(result.tire)}</strong><br /><small>{t("stock.pumped")}</small></div>
+        <div><strong style={{ color: colors.feeding }}>{displayStockVolume(result.consomme)}</strong><br /><small>{t("stock.breastMilkBottle")}</small></div>
+        <div><strong style={{ color: colors.milkWaste }}>{displayStockVolume(result.jete)}</strong><br /><small>{t("stock.notConsumed")}</small></div>
+        <div><strong style={{ color: result.stock < 0 ? "var(--error-color)" : colors.growth }}>{displayStockVolume(result.stock)}</strong><br /><small>{t("stock.estimated")}</small></div>
       </div>
       {result.chart.length > 0 ? (
         <div style={{ height: 180 }}>
@@ -123,7 +127,7 @@ export default function MilkStock({ pumping = [], feedings = [], stockPumping = 
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
               <XAxis dataKey={period === "day" ? "timestamp" : "label"} type={period === "day" ? "number" : "category"} scale={period === "day" ? "time" : "auto"} domain={period === "day" ? result.dayDomain : undefined} tickFormatter={period === "day" ? (value) => hourLabel(value, locale) : undefined} tick={{ fontSize: 10, fill: "var(--text-dim)" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
               <YAxis hide />
-              <Tooltip content={<CustomTooltip labelFormatter={period === "day" ? (value) => hourLabel(value, locale) : undefined} />} />
+              <Tooltip content={<CustomTooltip labelFormatter={period === "day" ? (value) => hourLabel(value, locale) : undefined} formatValue={formatStockVolume} />} />
               {period === "day" ? (
                 <Bar dataKey="amount" name={t("chart.amount")} shape={<FixedTimeBar />} cursor="pointer" onClick={handleDayBarClick}>
                   {result.chart.map((entry, index) => <Cell key={`${entry.key}-${entry.timestamp}-${index}`} fill={entry.color} />)}
@@ -139,14 +143,14 @@ export default function MilkStock({ pumping = [], feedings = [], stockPumping = 
       ) : (
         <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>{t("stock.noMovement")}</div>
       )}
-      {selectedBar && <ChartDetailBar label={selectedBar.label} value={formatVolume(selectedBar.value)} unit="" color={selectedColor} onDismiss={() => setSelectedBar(null)} />}
+      {selectedBar && <ChartDetailBar label={selectedBar.label} value={displayStockVolume(selectedBar.value)} unit="" color={selectedColor} onDismiss={() => setSelectedBar(null)} />}
       {result.waste.length > 0 && (
         <div style={{ marginTop: 14, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
           <div style={{ color: "var(--text-muted)", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t("activity.milkWaste")}</div>
           {result.waste.slice(0, 5).map((entry) => (
             <button key={entry.id} type="button" className="entry-clickable" onClick={() => onEditWaste?.(entry)} style={{ width: "100%", border: "none", background: "transparent", color: "var(--text)", padding: "7px 4px", display: "flex", justifyContent: "space-between", gap: 12, cursor: "pointer" }}>
               <span>{formatTime(entry.time, language)}{entry.note ? ` · ${entry.note}` : ""}</span>
-              <strong style={{ color: colors.milkWaste, whiteSpace: "nowrap" }}>− {formatVolume(entry.amount)}</strong>
+              <strong style={{ color: colors.milkWaste, whiteSpace: "nowrap" }}>− {displayStockVolume(entry.amount)}</strong>
             </button>
           ))}
         </div>

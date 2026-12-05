@@ -3,6 +3,8 @@ import { Icons } from "../components/Icons";
 import { colors } from "../utils/colors";
 import { useLanguage } from "../utils/i18n";
 import { measurableFeedingAmount } from "../utils/feedings";
+import { useDisplayUnits } from "../utils/displayUnits";
+import { isLiquidFeeding } from "../utils/displayUnitPreferences";
 import { useUnits } from "../utils/units";
 import { formatDuration, formatTime, localDateFromKey, localDateKey } from "../utils/formatters";
 const TYPES = {
@@ -18,27 +20,32 @@ const TYPES = {
   note: ["note", colors.note, Icons.StickyNote],
 };
 
+const displayMeasurement = (displayUnits, kind, value, legacyUnit) =>
+  displayUnits.format(kind, value) ?? `${value ?? "—"} ${legacyUnit}`;
+
 export default function DayTab({ day, onDayChange, loading = false, feedings = [], pumping = [], milkWaste = [], changes = [], sleepEntries = [], tummyTimes = [], temperatures = [], weights = [], heights = [], notes = [], onEditEntry }) {
   const { language, locale, t } = useLanguage();
   const units = useUnits();
+  const displayUnits = useDisplayUnits();
   const [hovered, setHovered] = useState(null);
   const selected = localDateKey(day);
   const todayKey = localDateKey(new Date());
   const events = useMemo(() => [
     ...feedings.map((e) => {
       const amount = measurableFeedingAmount(e);
-      return { ...e, activityType: "feeding", at: e.start, text: amount ? `${amount} ${units.volume}` : t("activity.feeding") };
+      const converted = amount && isLiquidFeeding(e) ? displayUnits.format("volume", amount) : null;
+      return { ...e, activityType: "feeding", at: e.start, text: converted ?? (amount ? `${amount} ${units.volume}` : t("activity.feeding")) };
     }),
-    ...pumping.map((e) => ({ ...e, activityType: "pumping", at: e.start, text: e.amount ? `${e.amount} ${units.volume}` : t("activity.pumping") })),
-    ...milkWaste.map((e) => ({ ...e, activityType: "milkWaste", at: e.time, text: e.amount ? `${e.amount} ${units.volume}` : t("activity.milkWaste") })),
+    ...pumping.map((e) => ({ ...e, activityType: "pumping", at: e.start, text: e.amount ? displayMeasurement(displayUnits, "volume", e.amount, units.volume) : t("activity.pumping") })),
+    ...milkWaste.map((e) => ({ ...e, activityType: "milkWaste", at: e.time, text: e.amount ? displayMeasurement(displayUnits, "volume", e.amount, units.volume) : t("activity.milkWaste") })),
     ...changes.map((e) => ({ ...e, activityType: "diaper", at: e.time, text: e.wet && e.solid ? t("day.wetSolid") : e.wet ? t("day.wet") : t("day.solid") })),
     ...sleepEntries.map((e) => ({ ...e, activityType: "sleep", at: e.start, text: formatDuration(e.duration, language) })),
     ...tummyTimes.map((e) => ({ ...e, activityType: "tummy", at: e.start, text: t("activity.tummy") })),
-    ...temperatures.map((e) => ({ ...e, activityType: "temp", at: e.time, text: `${e.temperature ?? e.value ?? "—"} ${units.temp}` })),
-    ...weights.map((e) => ({ ...e, activityType: "weight", at: localDateFromKey(e.date) || e.date, text: `${e.weight ?? e.value ?? "—"} ${units.weight}` })),
-    ...heights.map((e) => ({ ...e, activityType: "height", at: localDateFromKey(e.date) || e.date, text: `${e.height ?? e.value ?? "—"} ${units.length}` })),
+    ...temperatures.map((e) => ({ ...e, activityType: "temp", at: e.time, text: displayMeasurement(displayUnits, "temperature", e.temperature ?? e.value, units.temp) })),
+    ...weights.map((e) => ({ ...e, activityType: "weight", at: localDateFromKey(e.date) || e.date, text: displayMeasurement(displayUnits, "weight", e.weight ?? e.value, units.weight) })),
+    ...heights.map((e) => ({ ...e, activityType: "height", at: localDateFromKey(e.date) || e.date, text: displayMeasurement(displayUnits, "length", e.height ?? e.value, units.length) })),
     ...notes.map((e) => ({ ...e, activityType: "note", at: e.time, text: e.note || t("activity.note") })),
-  ].filter((e) => e.at && localDateKey(e.at) === selected).sort((a, b) => new Date(a.at) - new Date(b.at)), [selected, feedings, pumping, milkWaste, changes, sleepEntries, tummyTimes, temperatures, weights, heights, notes, language, t, units]);
+  ].filter((e) => e.at && localDateKey(e.at) === selected).sort((a, b) => new Date(a.at) - new Date(b.at)), [selected, feedings, pumping, milkWaste, changes, sleepEntries, tummyTimes, temperatures, weights, heights, notes, language, t, units, displayUnits]);
 
   const shift = (amount) => {
     const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate() + amount, 12);
