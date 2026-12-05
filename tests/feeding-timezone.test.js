@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { feedingDiagnosticContext } from "../baby-buddy-dashboard/frontend/src/utils/feedingDiagnostics.js";
 import {
   feedingPatchPayload, shiftFeedingEndExactly, toFeedingLocalDatetime, validateFeedingTiming,
 } from "../baby-buddy-dashboard/frontend/src/utils/feedings.js";
@@ -14,6 +15,29 @@ function inTimezone(timezone, assertions) {
     else process.env.TZ = previous;
   }
 }
+
+test("les détails ne gardent que les décalages aux instants du repas et jamais les valeurs du formulaire", () => {
+  const entry = { start: "2026-10-25T00:55:12.123Z", id: 21, notes: "PRIVATE_NOTE" };
+  const payload = { end: "2026-10-25T01:15:00Z", amount: 99 };
+  inTimezone("Europe/Paris", () => {
+    assert.deepEqual(feedingDiagnosticContext("edit", "request", { payload, entry }), {
+      operation: "edit", stage: "request",
+      offsets: [
+        { field: "start", offset: "UTC+02:00", source: "stored" },
+        { field: "end", offset: "UTC+01:00", source: "submitted" },
+      ],
+    });
+  });
+  inTimezone("Asia/Kolkata", () => {
+    assert.equal(feedingDiagnosticContext("edit", "request", { payload, entry }).offsets[0].offset, "UTC+05:30");
+  });
+  inTimezone("America/Sao_Paulo", () => {
+    assert.equal(feedingDiagnosticContext("edit", "request", { payload, entry }).offsets[1].offset, "UTC-03:00");
+  });
+  assert.deepEqual(feedingDiagnosticContext("create", "request", { payload: { start: "2026-10-25T00:55" } }).offsets, []);
+  assert.deepEqual(feedingDiagnosticContext("create", "form", { payload }).offsets, []);
+  assert.deepEqual(feedingDiagnosticContext("timer", "request", { payload }).offsets, []);
+});
 
 function draftFor(entry, updates) {
   const originalStart = toFeedingLocalDatetime(new Date(entry.start));

@@ -51,7 +51,9 @@ function startBackend(directory, fixtureUrl) {
   let serverPid;
   const ready = new Promise((resolve, reject) => {
     let output = "";
-    const timeout = setTimeout(() => reject(new Error(`Test backend failed to start:\n${output}`)), 30_000);
+    // Cold Python imports can take longer on some local Windows runners.
+    const startupMs = Number(process.env.BABY_BUDDY_TEST_BACKEND_STARTUP_MS) || 30_000;
+    const timeout = setTimeout(() => reject(new Error(`Test backend failed to start:\n${output}`)), startupMs);
     backend.stderr.setEncoding("utf8");
     backend.stderr.on("data", (chunk) => {
       output = (output + chunk).slice(-4000);
@@ -103,7 +105,8 @@ export async function startFixture(test) {
   };
   const state = {
     timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, sleepPosts: [],
-    feedingRejection: null, feedingPosts: [], feedingPatches: [],
+    feedingRejection: null, feedingPatchRejection: null, feedingPosts: [], feedingPatches: [],
+    weights: [], heights: [], temperatures: [],
   };
   const sleep = [];
   const createdFeedings = [];
@@ -131,6 +134,9 @@ export async function startFixture(test) {
     if (incoming.headers.authorization !== `Token ${token}`) return reply(response, 401, {});
     if (path === "/api/children/") return reply(response, 200, list([fixtureChild]));
     if (path === "/api/timers/") return reply(response, 200, list(state.timer ? [state.timer] : []));
+    if (incoming.method === "GET" && path === "/api/weight/") return reply(response, 200, list(state.weights));
+    if (incoming.method === "GET" && path === "/api/height/") return reply(response, 200, list(state.heights));
+    if (incoming.method === "GET" && path === "/api/temperature/") return reply(response, 200, list(state.temperatures));
     if (path === "/api/feedings/") {
       if (incoming.method === "GET") return reply(response, 200, list([state.feeding, ...createdFeedings]));
       if (incoming.method === "POST") {
@@ -150,6 +156,7 @@ export async function startFixture(test) {
       try {
         const data = await readJson(incoming);
         state.feedingPatches.push(data);
+        if (state.feedingPatchRejection) return reply(response, 400, state.feedingPatchRejection);
         return reply(response, 200, Object.assign(state.feeding, data));
       } catch {
         return reply(response, 400, { detail: "Invalid fixture request" });

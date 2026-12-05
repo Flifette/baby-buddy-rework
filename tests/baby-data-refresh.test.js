@@ -116,6 +116,28 @@ test("Total réutilise les relevés complets pour le stock et les autres périod
   assert.ok(week.reads.some(section => section.key === "stock"));
 });
 
+test("Aperçu et Croissance gardent les restes liés hors période pour les repas sans les afficher comme mouvements", async () => {
+  const now = new Date(2026, 11, 5, 23, 58);
+  const today = { id: 1, child: 7, time: now.toISOString(), amount: 5 };
+  const nextDay = {
+    id: 2, child: 7, time: new Date(2026, 11, 6, 0, 1).toISOString(), amount: 20, feeding_id: 12,
+  };
+  const readsSeen = [];
+  const mock = {
+    getMilkWaste: async (params) => {
+      readsSeen.push(params);
+      return [today, nextDay];
+    },
+  };
+  const wasteSection = (tab) => createSectionReads(mock, 7, "day", tab, "2026-12-05", now).reads
+    .find((section) => section.key === "milkWaste");
+  for (const tab of ["overview", "growth"]) {
+    assert.deepEqual(await wasteSection(tab).read(), { milkWaste: [today], milkWasteHistory: [today, nextDay] });
+  }
+  assert.deepEqual(await wasteSection("day").read(), { milkWaste: [today] });
+  assert.deepEqual(readsSeen, Array(3).fill({ child: 7, limit: 500, offset: 0 }));
+});
+
 test("la date limite s'applique aussi au corps de la réponse", async (context) => {
   const reading = deferred();
   context.mock.timers.enable({ apis: ["setTimeout"] });

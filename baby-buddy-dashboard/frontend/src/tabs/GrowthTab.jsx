@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   LineChart,
   Line,
@@ -20,6 +20,8 @@ import ChartDetailBar from "../components/ChartDetailBar";
 import DayActivitiesModal from "../components/DayActivitiesModal";
 import { Icons } from "../components/Icons";
 import { colors } from "../utils/colors";
+import { canDisplayFeedingVolume } from "../utils/displayUnitPreferences";
+import { useDisplayUnits } from "../utils/displayUnits";
 import { useUnits } from "../utils/units";
 import { toGrowthSeries, formatGrowthTick, dailyFeedingTotals, dailyFeedingGrowthTotals, dailySleepTotals, dailyTummyTotals, getEntriesForDateKey, parseDuration, applyMilkWasteToFeedings } from "../utils/formatters";
 import { useLanguage } from "../utils/i18n";
@@ -27,8 +29,9 @@ import { isDirectBreastfeeding, measurableFeedingAmount } from "../utils/feeding
 
 const hourLabel = (value, locale) => new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 
-export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySleep, tummyTimes = [], pumping = [], feedings = [], stockFeedings = [], stockPumping = [], milkWaste = [], period = "week", onEditEntry, onEditMilkWaste, visibleTiles = {} }) {
+export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySleep, tummyTimes = [], pumping = [], feedings = [], stockFeedings = [], stockPumping = [], milkWaste = [], milkWasteHistory = milkWaste, period = "week", onEditEntry, onEditMilkWaste, visibleTiles = {} }) {
   const units = useUnits();
+  const display = useDisplayUnits();
   const { language, locale, t } = useLanguage();
   const formatHour = (value) => hourLabel(value, locale);
   const growthTick = (value) => formatGrowthTick(value, language);
@@ -42,11 +45,15 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
   const inPeriod = (entry, key) => !cutoff || !entry?.[key] || new Date(entry[key]).getTime() >= cutoff;
   const periodWeights = (weights || []).filter((e) => inPeriod(e, "date"));
   const periodHeights = (heights || []).filter((e) => inPeriod(e, "date"));
-  const periodFeedings = (monthlyFeedings || []).filter((e) => inPeriod(e, "start"));
+  const periodFeedings = useMemo(() => (monthlyFeedings || []).filter(
+    (e) => !cutoff || !e.start || new Date(e.start).getTime() >= cutoff,
+  ), [monthlyFeedings, cutoff]);
   const periodSleep = (monthlySleep || []).filter((e) => inPeriod(e, "start"));
   const periodTummy = (tummyTimes || []).filter((e) => inPeriod(e, "start"));
   const periodMilkWaste = (milkWaste || []).filter((e) => inPeriod(e, "time"));
-  const netPeriodFeedings = applyMilkWasteToFeedings(periodFeedings, periodMilkWaste);
+  const netPeriodFeedings = useMemo(() =>
+    applyMilkWasteToFeedings(periodFeedings, milkWasteHistory, { history: stockFeedings }),
+  [periodFeedings, milkWasteHistory, stockFeedings]);
   const weightSeries = toGrowthSeries(periodWeights, "weight", language);
   const heightSeries = toGrowthSeries(periodHeights, "height", language);
   // "Total" renders only dates that actually contain data instead of 3,650
@@ -97,6 +104,26 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
   const avgMilkWaste = wasteDays.length
     ? Math.round(wasteDays.reduce((sum, item) => sum + Number(item.amount || 0), 0) / wasteDays.length)
     : 0;
+  const canConvertFeedingVolume = canDisplayFeedingVolume(periodFeedings);
+  const feedingVolume = period === "day" ? totalFeeding : avgFeeding;
+  const wasteVolume = period === "day" ? totalMilkWaste : avgMilkWaste;
+  const displayFeedingUnit = canConvertFeedingVolume ? display.unit("volume") : null;
+
+  // Recharts still gets the original numbers; only the ticks and readouts change.
+  const displayAxis = (kind, enabled = true) => {
+    const unit = enabled ? display.unit(kind) : null;
+    return unit ? {
+      unit: ` ${unit}`,
+      width: 70,
+      tickFormatter: (value) => display.number(kind, value) ?? value,
+    } : {};
+  };
+  const formatChartValue = (value, dataKey) => {
+    if (dataKey === "amount" && canConvertFeedingVolume) return display.format("volume", value);
+    if (dataKey === "weight") return display.format("weight", value);
+    if (dataKey === "height") return display.format("length", value);
+    return null;
+  };
 
   const handleChartClick = (data, type) => {
     if (!data || !data.activePayload?.[0]) return;
@@ -164,7 +191,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
               </span>
             </div>
             <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", letterSpacing: "-0.02em" }}>
-              {latestWeight ? `${latestWeight.weight} ${units.weight}` : "—"}
+              {latestWeight ? display.format("weight", latestWeight.weight) ?? `${latestWeight.weight} ${units.weight}` : "—"}
             </div>
             {latestWeight && (
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
@@ -203,7 +230,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
               </span>
             </div>
             <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", letterSpacing: "-0.02em" }}>
-              {latestHeight ? `${latestHeight.height} ${units.length}` : "—"}
+              {latestHeight ? display.format("length", latestHeight.height) ?? `${latestHeight.height} ${units.length}` : "—"}
             </div>
             {latestHeight && (
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
@@ -245,7 +272,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
             </div>
             <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", letterSpacing: "-0.02em" }}>
               {hasFeedingVolume
-                ? `${period === "day" ? totalFeeding : avgFeeding} ${units.volume}`
+                ? formatChartValue(feedingVolume, "amount") ?? `${feedingVolume} ${units.volume}`
                 : directBreastfeedingCount || "—"}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
@@ -265,7 +292,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
               </span>
             </div>
             <div style={{ fontSize: 28, fontWeight: 700, color: "var(--text)", letterSpacing: "-0.02em" }}>
-              {(period === "day" ? totalMilkWaste : avgMilkWaste) > 0 ? `${period === "day" ? totalMilkWaste : avgMilkWaste} ${units.volume}` : "—"}
+              {wasteVolume > 0 ? display.format("volume", wasteVolume) ?? `${wasteVolume} ${units.volume}` : "—"}
             </div>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
               {t(period === "day" ? "common.duringDay" : "common.perDayPeriod")}
@@ -348,9 +375,9 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                     <ComposedChart data={feedingSeries} onClick={(data) => handleChartClick(data, "feeding")}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#252836" vertical={false} />
                       <XAxis dataKey={period === "day" ? "timestamp" : "date"} type={period === "day" ? "number" : "category"} scale={period === "day" ? "time" : "auto"} domain={period === "day" ? dayDomain : undefined} tickFormatter={period === "day" ? formatHour : undefined} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
-                      <YAxis yAxisId="volume" hide={!hasFeedingVolume} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} />
+                      <YAxis yAxisId="volume" hide={!hasFeedingVolume} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} {...displayAxis("volume", canConvertFeedingVolume)} />
                       <YAxis yAxisId="direct" hide={directBreastfeedingCount === 0 || (period === "day" && !hasFeedingVolume)} orientation="right" allowDecimals={false} tick={{ fontSize: 11, fill: colors.pumping }} axisLine={false} tickLine={false} />
-                      <Tooltip content={<CustomTooltip labelFormatter={period === "day" ? formatHour : undefined} />} />
+                      <Tooltip content={<CustomTooltip labelFormatter={period === "day" ? formatHour : undefined} formatValue={formatChartValue} />} />
                       <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 11 }} />
                       {hasFeedingVolume ? (period === "day" ? <Line
                         dataKey="amount"
@@ -413,8 +440,8 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                 {selectedBar?.type === "feeding" && (
                   <ChartDetailBar
                     label={selectedBar.label}
-                    value={selectedBar.value}
-                    unit={selectedBar.dataKey === "directCount" ? t("growth.directBreastfeedingUnit") : units.volume}
+                    value={selectedBar.dataKey === "amount" && displayFeedingUnit ? display.number("volume", selectedBar.value) ?? selectedBar.value : selectedBar.value}
+                    unit={selectedBar.dataKey === "directCount" ? t("growth.directBreastfeedingUnit") : displayFeedingUnit ?? units.volume}
                     color={selectedBar.dataKey === "directCount" ? colors.pumping : colors.feeding}
                     onViewEntries={() => {
                       if (period === "day" && selectedBar.entry) onEditEntry?.("feeding", selectedBar.entry);
@@ -525,8 +552,8 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                     <LineChart data={weightSeries} onClick={(data) => handleChartClick(data, "weight")}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#252836" vertical={false} />
                       <XAxis dataKey="timestamp" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={growthTick} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} domain={["auto", "auto"]} />
-                      <Tooltip content={<CustomTooltip labelFormatter={growthTick} />} />
+                      <YAxis tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} domain={["auto", "auto"]} {...displayAxis("weight")} />
+                      <Tooltip content={<CustomTooltip labelFormatter={growthTick} formatValue={formatChartValue} />} />
                       <Line
                         type="monotone"
                         dataKey="weight"
@@ -541,8 +568,8 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                 {selectedBar?.type === "weight" && (
                   <ChartDetailBar
                     label={growthTick(selectedBar.label)}
-                    value={selectedBar.value}
-                    unit={units.weight}
+                    value={display.number("weight", selectedBar.value) ?? selectedBar.value}
+                    unit={display.unit("weight") ?? units.weight}
                     color={colors.growth}
                     actionLabel={t("common.edit")}
                     onViewEntries={() => {
@@ -571,8 +598,8 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                     <LineChart data={heightSeries} onClick={(data) => handleChartClick(data, "height")}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#252836" vertical={false} />
                       <XAxis dataKey="timestamp" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={growthTick} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} domain={["auto", "auto"]} />
-                      <Tooltip content={<CustomTooltip labelFormatter={growthTick} />} />
+                      <YAxis tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} domain={["auto", "auto"]} {...displayAxis("length")} />
+                      <Tooltip content={<CustomTooltip labelFormatter={growthTick} formatValue={formatChartValue} />} />
                       <Line
                         type="monotone"
                         dataKey="height"
@@ -587,8 +614,8 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                 {selectedBar?.type === "height" && (
                   <ChartDetailBar
                     label={growthTick(selectedBar.label)}
-                    value={selectedBar.value}
-                    unit={units.length}
+                    value={display.number("length", selectedBar.value) ?? selectedBar.value}
+                    unit={display.unit("length") ?? units.length}
                     color={colors.height}
                     actionLabel={t("common.edit")}
                     onViewEntries={() => {

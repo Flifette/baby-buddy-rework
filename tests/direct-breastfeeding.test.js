@@ -77,3 +77,22 @@ test("la timeline affiche le côté mais jamais une quantité pour le sein", () 
   assert.equal(french.amount, 0);
   assert.equal(english.amount, 0);
 });
+
+test("la timeline formate un volume selon son entrée sans changer le repas à modifier", () => {
+  const bottle = { id: 1, start: "2026-08-08T08:00:00", type: "formula", method: "bottle", amount: 60 };
+  const adjustedBottle = { ...bottle, amount: 45, _originalEntry: bottle, _originalAmount: 60, _milkWasteAmount: 15 };
+  const solids = { id: 2, start: "2026-08-08T09:00:00", type: "solid food", method: "parent fed", amount: 40 };
+  const fallback = (...args) => {
+    assert.equal(args.length, 1, "The existing formatter still receives only the amount");
+    return `${args[0]} mL`;
+  };
+  const formatted = toFeedingTimeline([adjustedBottle, solids], fallback, "en", (amount, entry) =>
+    entry.type === "formula" ? `${amount / 30} fl oz` : null);
+
+  assert.equal(formatted[0].label, "1.5 fl oz Bottle · 0.5 fl oz uneaten");
+  assert.equal(formatted[0].entry, bottle);
+  assert.equal(formatted[0].amount, 45);
+  assert.equal(bottle.amount, 60);
+  assert.equal(formatted[1].label, "40 mL Parent fed");
+  assert.equal(formatted[1].entry, solids);
+});

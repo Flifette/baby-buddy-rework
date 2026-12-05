@@ -67,6 +67,12 @@ test("classe une date future de repas dans les réponses structurées de Baby Bu
   assert.deepEqual(feedingApiErrorInfo(feedingError({ end: [{ code: "time_invalid" }] })), {
     key: "form.error.feedingFuture", fields: ["end"], status: 400,
   });
+  assert.deepEqual(feedingApiErrorInfo(feedingError({ non_field_errors: ["Date/time can not be in the future."] })), {
+    key: "form.error.feedingFuture", fields: [], status: 400,
+  });
+  assert.deepEqual(feedingApiErrorInfo(feedingError({ non_field_errors: ["End time can not be in the future."] })), {
+    key: "form.error.feedingFuture", fields: ["end"], status: 400,
+  });
 });
 
 test("distingue l’ordre, la durée et les chevauchements sans restituer le lien ni les dates", () => {
@@ -141,7 +147,9 @@ test("les nouvelles erreurs de repas et leurs diagnostics sont traduits", () => 
     "form.error.invalidDateTime", "form.error.nonexistentLocalTime", "form.error.ambiguousLocalTime",
     "form.error.feedingFuture", "form.error.feedingOverlap", "form.error.feedingDuration",
     "form.error.feedingAmount", "form.error.feedingInvalid", "form.error.feedingTimer", "form.error.feedingChild",
-    ...["title", "copy", "copied", "copyUnavailable", "status", "fields", "reason", "child", "timer"]
+    ...["title", "copy", "copied", "copyUnavailable", "status", "fields", "reason", "child", "timer",
+      "operation", "operation.create", "operation.edit", "operation.timer", "operation.delete",
+      "stage", "stage.form", "stage.request", "offset", "submitted", "stored"]
       .map((key) => `form.feeding.diagnostics.${key}`),
   ]) {
     assert.equal(typeof en[key], "string", key);

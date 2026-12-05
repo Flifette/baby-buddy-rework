@@ -1,7 +1,7 @@
 import { useUnits } from "../utils/units";
 import { useLanguage } from "../utils/i18n";
 
-export default function CustomTooltip({ active, payload, label, labelFormatter }) {
+export default function CustomTooltip({ active, payload, label, labelFormatter, formatValue }) {
   const units = useUnits();
   const { t } = useLanguage();
   if (!active || !payload?.length) return null;
@@ -24,6 +24,7 @@ export default function CustomTooltip({ active, payload, label, labelFormatter }
       {payload.filter((p) => Number(p.value) !== 0 || payload.length === 1).map((p, i) => {
         const dataKey = p.dataKey || p.name;
         const value = dataKey === "hours" ? Number(p.value || 0).toFixed(1) : p.value;
+        const displayed = formatValue?.(p.value, dataKey, p.payload);
         return (
         <div
           key={i}
@@ -43,8 +44,8 @@ export default function CustomTooltip({ active, payload, label, labelFormatter }
               display: "inline-block",
             }}
           />
-          {names[dataKey] || p.name}: {value}
-          {dataKey === "amount" ? ` ${units.volume}` : dataKey === "minutes" ? " min" : dataKey === "weight" ? ` ${units.weight}` : dataKey === "height" ? ` ${units.length}` : ""}
+          {names[dataKey] || p.name}: {displayed ?? value}
+          {displayed == null && (dataKey === "amount" ? ` ${units.volume}` : dataKey === "minutes" ? " min" : dataKey === "weight" ? ` ${units.weight}` : dataKey === "height" ? ` ${units.length}` : "")}
         </div>
         );
       })}

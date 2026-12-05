@@ -89,10 +89,16 @@ export function createSectionReads(api, child, period, tab, day, now) {
     // interpret them in the same timezone as the rest of the dashboard.
     const minTime = min ? Date.parse(min) : -Infinity;
     const endTime = next?.getTime() ?? Infinity;
-    add("milkWaste", api.getMilkWaste, { child }, entries => entries.filter(entry => {
-      const time = Date.parse(entry.time);
-      return time >= minTime && time < endTime;
-    }));
+    reads.push({ key: "milkWaste", read: async (signal) => {
+      const entries = await readAllPages(api.getMilkWaste, { child }, signal);
+      const milkWaste = entries.filter(entry => {
+        const time = Date.parse(entry.time);
+        return time >= minTime && time < endTime;
+      });
+      // The list/stock movement follows the date of the waste, but its impact
+      // on a linked feeding follows that feeding, even outside this scope.
+      return includeStock ? { milkWaste, milkWasteHistory: entries } : { milkWaste };
+    } });
   }
   if (includeStock && !fullStock) {
     // Update both sides of the balance together, even if one read fails.

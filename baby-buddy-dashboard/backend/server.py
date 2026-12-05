@@ -42,6 +42,7 @@ MAX_MILK_WASTE_ENTRIES = int(os.environ.get("MAX_MILK_WASTE_ENTRIES", "10000"))
 MAX_MILK_WASTE_FILE_BYTES = int(
     os.environ.get("MAX_MILK_WASTE_FILE_BYTES", str(10 * 1024 * 1024))
 )
+MAX_SAFE_FEEDING_ID = (1 << 53) - 1
 
 # Fallback: read from HA add-on options.json
 if not BABY_BUDDY_URL:
@@ -205,13 +206,21 @@ def validate_milk_waste(payload: dict, existing_id: str | None = None) -> dict:
         raise HTTPException(422, "Invalid milk waste occurrence") from exc
     if child <= 0 or amount <= 0 or amount > 5000:
         raise HTTPException(422, "Invalid milk waste occurrence")
-    return {
+    entry = {
         "id": existing_id or str(uuid.uuid4()),
         "child": child,
         "amount": round(amount, 1),
         "time": time,
         "note": str(payload.get("note", "")).strip()[:500],
     }
+    if "feeding_id" in payload:
+        feeding_id = payload["feeding_id"]
+        if feeding_id is not None and (
+            type(feeding_id) is not int or not 1 <= feeding_id <= MAX_SAFE_FEEDING_ID
+        ):
+            raise HTTPException(422, "Invalid feeding ID")
+        entry["feeding_id"] = feeding_id
+    return entry
 
 
 @app.get("/api/milk-waste")
@@ -246,9 +255,14 @@ async def update_milk_waste(entry_id: str, request: Request):
         index = next((i for i, entry in enumerate(entries) if entry.get("id") == entry_id), None)
         if index is None:
             raise HTTPException(404, "Milk waste occurrence not found")
-        entries[index] = validate_milk_waste(payload, entry_id)
+        previous = entries[index]
+        updated = validate_milk_waste(payload, entry_id)
+        if "feeding_id" not in updated and "feeding_id" in previous:
+            # An older client can edit the entry without replacing its link.
+            updated["feeding_id"] = previous["feeding_id"]
+        entries[index] = updated
         write_milk_waste_entries(entries)
-        return entries[index]
+        return updated
 
 
 @app.delete("/api/milk-waste/{entry_id}", status_code=204)
