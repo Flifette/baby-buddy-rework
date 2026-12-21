@@ -8,7 +8,7 @@ import { localDateFromKey, localDateKey } from "../../utils/formatters";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
 import { resolveActivityDatetime } from "../../utils/activityEditing";
-import { milkWastePatchPayload } from "../../utils/milkWastePayload";
+import { milkWastePatchPayload, newMilkWasteRequestId } from "../../utils/milkWastePayload";
 import { formatVolume } from "../../utils/units";
 
 const LEGACY_LINK = "legacy";
@@ -24,6 +24,8 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
   const { locale, t } = useLanguage();
   const bottleHelpId = useId();
   const selectedChild = entry?.child?.id ?? entry?.child ?? childId;
+  // Keep the same key if the server saved the entry but the response was lost.
+  const [requestId] = useState(() => entry?.id ? undefined : newMilkWasteRequestId());
   const [original] = useState(() => ({
     amount: entry?.amount != null ? String(entry.amount) : "",
     time: localDateTime(entry?.time ? new Date(entry.time) : new Date()),
@@ -120,6 +122,7 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
         if (Object.keys(patch).length) await api.updateMilkWaste(entry.id, patch);
       } else {
         await api.createMilkWaste({
+          request_id: requestId,
           child: selectedChild, amount: Number(amount), time: effectiveTime, note: note.trim(),
           feeding_id: link === "" ? null : Number(link),
         });

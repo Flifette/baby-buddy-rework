@@ -8,6 +8,8 @@ export default {
   "common.addActivity": "Ajouter une activité",
   "timer.discardConfirm": "Ce minuteur sera supprimé sans enregistrer l’activité.",
   "form.error.timerChanged": "Ce minuteur a été modifié ailleurs. Rouvrez l’heure de début pour la modifier à partir de la dernière valeur.",
+  "form.error.timerStopped": "Ce minuteur a déjà été arrêté. Vérifiez la journée avant de créer une autre activité.",
+  "form.error.timerStartChanged": "L’heure de début a changé sur un autre appareil. Fermez ce formulaire et rouvrez le minuteur pour vérifier l’heure.",
   "stock.updatedAt": ({ date }) => `Dernière valeur connue : ${date}`,
   "day.feedingConsumedOffered": ({ consumed, offered }) => `${consumed} bus sur ${offered} proposés`,
   "day.directBreastfeeding": "Allaitement au sein",

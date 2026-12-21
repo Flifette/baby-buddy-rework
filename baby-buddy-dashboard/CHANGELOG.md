@@ -1,5 +1,21 @@
 # Changelog
 
+# 1.7.4
+
+## Français
+
+- Une actualisation ne bloque plus la modification de l’heure de début d’un minuteur resté inchangé.
+- Quand un autre appareil arrête le minuteur, il disparaît de la liste à la prochaine synchronisation. Si le formulaire est ouvert, il garde la saisie et explique pourquoi l’enregistrement est bloqué.
+- Renvoyer la même saisie de lait non bu ne crée plus de doublon. Les données existantes restent inchangées.
+- Si la photo est inaccessible, le tableau de bord affiche l’icône du profil.
+
+## English
+
+- Refreshing no longer blocks edits to a timer’s start time when it hasn’t changed.
+- When another device stops a timer, it disappears from the list on the next sync. An open form keeps your draft and explains why you can no longer save it.
+- Resending the same uneaten milk entry no longer creates a duplicate. Existing records are unchanged.
+- If a photo is unavailable, the dashboard shows the profile icon instead.
+
 # 1.7.3
 
 ## Français

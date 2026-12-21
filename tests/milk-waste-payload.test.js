@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { milkWastePatchPayload } from "../baby-buddy-dashboard/frontend/src/utils/milkWastePayload.js";
+import { milkWastePatchPayload, newMilkWasteRequestId } from "../baby-buddy-dashboard/frontend/src/utils/milkWastePayload.js";
 
 const original = { amount: "20", time: "2026-12-05T05:30", note: "Original", link: "42" };
 const draft = { ...original, effectiveTime: "2026-12-05T04:30:19.125Z" };
+
+test("each new uneaten milk form can use a separate opaque request ID", () => {
+  const first = newMilkWasteRequestId();
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.notEqual(newMilkWasteRequestId(), first);
+  assert.deepEqual(milkWastePatchPayload(original, { ...draft, request_id: first }), {});
+});
 
 test("stale editors send only their own field changes", () => {
   const amountPatch = milkWastePatchPayload(original, { ...draft, amount: "30" });

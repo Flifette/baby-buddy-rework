@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api.js";
-import { createRefreshLoop, createSectionReads, readAllPages, refreshSections } from "../utils/babyDataRefresh.js";
+import {
+  createRefreshLoop, createSectionReads, createTimerSync, fixChildPicture, readAllPages, refreshSections,
+} from "../utils/babyDataRefresh.js";
 import { localDateKey } from "../utils/formatters.js";
 import { getMockData } from "../utils/mockData.js";
 import { activityAvailability } from "../utils/activityAvailability.js";
@@ -9,15 +11,6 @@ const EMPTY = [];
 const EMPTY_SNAPSHOT = { data: {}, errors: {}, complete: false, lastSync: null, fullError: null };
 const DEFAULT_CONFIG = { demo_mode: false, refresh_interval: 30, unit_system: "metric" };
 const ACTIVITY_SECTIONS = ["feedings", "sleepEntries", "pumping", "changes", "tummyTimes", "milkWaste", "weights", "heights", "temperatures", "notes"];
-
-function fixChildPicture(child) {
-  if (!child?.picture) return child;
-  try {
-    return { ...child, picture: `./api/media${new URL(child.picture).pathname}` };
-  } catch {
-    return child;
-  }
-}
 
 function scopeKey(child, tab, period, day) {
   return JSON.stringify([child, tab, tab === "day" ? day : period]);
@@ -40,7 +33,8 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
   const [childrenError, setChildrenError] = useState(null);
   const [offline, setOffline] = useState(() => navigator.onLine === false);
   const [snapshots, setSnapshots] = useState(() => new Map());
-  const [timersByChild, setTimersByChild] = useState(() => new Map());
+  const [timers, setTimers] = useState(null);
+  const [timerSync] = useState(() => createTimerSync(setTimers));
   const [stockByChild, setStockByChild] = useState(() => new Map());
   const [refreshingKey, setRefreshingKey] = useState(null);
   const childrenRef = useRef(EMPTY);
@@ -128,6 +122,7 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
           if (signal.aborted || !cached || cached.stale) return previous;
           return remember(previous, active.id, { ...cached, stale: true }, 2);
         });
+        const applyTimers = timerSync.beginRead();
         await refreshSections(reads, signal, ({ key: sectionKey }, result) => {
           const { data, error } = result;
           if (error && !firstError) firstError = error;
@@ -135,7 +130,7 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
           if (data) {
             Object.assign(settled, data);
             if (sectionKey === "timers") {
-              setTimersByChild(previous => signal.aborted ? previous : remember(previous, active.id, data.timers, 4));
+              applyTimers(data.timers);
             } else if (sectionKey === "stock") {
               const stockData = { ...data, updatedAt: new Date() };
               setStockByChild(previous => signal.aborted ? previous : remember(previous, active.id, stockData, 2));
@@ -145,7 +140,8 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
             const errors = { ...previous.errors };
             if (error) errors[sectionKey] = error;
             else delete errors[sectionKey];
-            return { ...previous, data: data ? { ...previous.data, ...data } : previous.data, errors };
+            const nextData = data && sectionKey !== "timers" ? { ...previous.data, ...data } : previous.data;
+            return { ...previous, data: nextData, errors };
           });
         });
 
@@ -189,7 +185,7 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
       window.removeEventListener("offline", resume);
       loopRef.current = null;
     };
-  }, [config, demo, selectedId, period, activeTab, dayKey]);
+  }, [config, demo, selectedId, period, activeTab, dayKey, timerSync]);
 
   const selectChild = useCallback((id) => setSelectedId(id), []);
   const refetch = useCallback(() => loopRef.current?.refresh({ queue: true }), []);
@@ -233,7 +229,9 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
     milkWaste: data.milkWaste || EMPTY,
     milkWasteHistory: data.milkWasteHistory || data.milkWaste || EMPTY,
     notes: data.notes || EMPTY,
-    timers: mock?.timers || timersByChild.get(child?.id) || EMPTY,
+    timers: mock?.timers || timers || EMPTY,
+    timersReady: demo || timers !== null,
+    confirmTimer: timerSync.confirm,
     loading: !config || (!demo && !offline && !childrenReady),
     viewLoading: !demo && !offline && !!child && !snapshot.complete,
     refreshing: !offline && refreshingKey === key,

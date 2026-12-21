@@ -142,6 +142,25 @@ test("distingue un refus générique d’une écriture réseau incertaine", () =
   });
 });
 
+test("un minuteur disparu est distingué des autres erreurs de sauvegarde", () => {
+  for (const reason of [
+    'Invalid pk "123" - object does not exist.',
+    "L'objet n'existe plus.",
+    { code: "does_not_exist" },
+  ]) {
+    const error = feedingError({ timer: [reason] });
+    assert.equal(apiErrorTranslationKey(error), "form.error.timerStopped");
+    assert.deepEqual(feedingApiErrorInfo(error), {
+      key: "form.error.timerStopped", fields: ["timer"], status: 400,
+    });
+  }
+  assert.notEqual(apiErrorTranslationKey(feedingError({ notes: ["timer does not exist"] })), "form.error.timerStopped");
+  assert.equal(apiErrorTranslationKey(feedingError({ timer: ["does not exist"] }, 403)), "form.error.authorization");
+  assert.equal(apiErrorTranslationKey({
+    ...feedingError({ timer: ["does not exist"] }), uncertain: true, code: "request_unconfirmed_write",
+  }), "form.error.unconfirmed");
+});
+
 test("les nouvelles erreurs de repas et leurs diagnostics sont traduits", () => {
   for (const key of [
     "form.error.invalidDateTime", "form.error.nonexistentLocalTime", "form.error.ambiguousLocalTime",

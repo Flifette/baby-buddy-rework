@@ -8,7 +8,7 @@ import { apiErrorTranslationKey } from "../../utils/formValidation";
 import { formatLocalDatetimeInput } from "../../utils/datetime";
 import { activityRangePatch, activityTextPatch } from "../../utils/activityEditing";
 
-export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose }) {
+export default function TummyTimeForm({ childId, timerId, timerError, onTimerStopped, entry, onDone, onClose }) {
   const { t } = useLanguage();
   const isEdit = !!entry;
   const operation = isEdit ? "edit" : timerId ? "timer" : "create";
@@ -41,7 +41,7 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || timerError) return;
     clearError();
     const timing = operation === "timer" ? { dates: {} }
       : activityRangePatch(entry, { start, end, originalStart, originalEnd });
@@ -61,6 +61,7 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
       }
       onDone();
     } catch (requestError) {
+      if (timerId && apiErrorTranslationKey(requestError) === "form.error.timerStopped") onTimerStopped();
       setFailure({ error: requestError });
       setSaving(false);
     }
@@ -101,9 +102,9 @@ export default function TummyTimeForm({ childId, timerId, entry, onDone, onClose
             placeholder={t("form.tummy.placeholder")}
           />
         </FormField>
-        <FormError>{error}</FormError>
+        <FormError>{timerError ? t(timerError) : error}</FormError>
         <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="tummy" operation={failure?.operation ?? operation} />
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.tummy} disabled={saving}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.tummy} disabled={saving || !!timerError}>
           {saving ? t("common.saving") : t(isEdit ? "form.tummy.editAction" : "form.tummy.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.tummy} disabled={saving} onConfirm={remove} />}</div>
       </form>

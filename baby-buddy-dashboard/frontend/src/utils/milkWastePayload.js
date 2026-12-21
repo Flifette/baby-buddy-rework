@@ -1,3 +1,11 @@
+export function newMilkWasteRequestId() {
+  // getRandomValues also works over local HTTP, unlike crypto.randomUUID().
+  // Older clients without Web Crypto still benefit from exact-match checks.
+  if (!globalThis.crypto?.getRandomValues) return undefined;
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function milkWastePatchPayload(original, draft) {
   const patch = {};
   const amount = Number(draft.amount);

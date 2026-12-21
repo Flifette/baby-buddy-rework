@@ -10,7 +10,7 @@ import { apiErrorTranslationKey, findSleepOverlap } from "../../utils/formValida
 import { formatLocalDatetimeInput } from "../../utils/datetime";
 import { activityRangePatch, activityTextPatch } from "../../utils/activityEditing";
 
-export default function SleepForm({ childId, timerId, timerStart, entry, sleepEntries = [], onDone, onClose }) {
+export default function SleepForm({ childId, timerId, timerError, onTimerStopped, timerStart, entry, sleepEntries = [], onDone, onClose }) {
   const { language, t } = useLanguage();
   const isEdit = !!entry;
   const operation = isEdit ? "edit" : timerId ? "timer" : "create";
@@ -43,7 +43,7 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || timerError) return;
     clearError();
     const timing = operation === "timer" ? { dates: {}, effective: {} }
       : activityRangePatch(entry, { start, end, originalStart, originalEnd });
@@ -74,6 +74,7 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
       }
       onDone();
     } catch (requestError) {
+      if (timerId && apiErrorTranslationKey(requestError) === "form.error.timerStopped") onTimerStopped();
       setFailure({ error: requestError });
       setSaving(false);
     }
@@ -114,9 +115,9 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
           placeholder={t("common.optional")}
           />
         </FormField>
-        <FormError>{error}</FormError>
+        <FormError>{timerError ? t(timerError) : error}</FormError>
         <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="sleep" operation={failure?.operation ?? operation} />
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.sleep} disabled={saving}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.sleep} disabled={saving || !!timerError}>
           {saving ? t("common.saving") : t(isEdit ? "form.sleep.editAction" : "form.sleep.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.sleep} disabled={saving} onConfirm={remove} />}</div>
       </form>

@@ -8,6 +8,8 @@ export default {
   "common.addActivity": "Add an activity",
   "timer.discardConfirm": "This timer will be discarded without saving the activity.",
   "form.error.timerChanged": "This timer was edited elsewhere. Reopen its start time to edit the latest value.",
+  "form.error.timerStopped": "This timer has already stopped. Check the day view before adding another activity.",
+  "form.error.timerStartChanged": "The start time changed on another device. Close this form and reopen the timer to check the time.",
   "stock.updatedAt": ({ date }) => `Last known value: ${date}`,
   "day.feedingConsumedOffered": ({ consumed, offered }) => `${consumed} consumed out of ${offered} offered`,
   "day.directBreastfeeding": "Direct breastfeeding",

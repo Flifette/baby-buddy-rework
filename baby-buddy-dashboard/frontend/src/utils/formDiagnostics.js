@@ -11,7 +11,7 @@ const OPERATIONS = new Set(["create", "edit", "timer", "delete"]);
 const LOCAL_REASONS = new Set([
   "endBeforeStart", "invalidDateTime", "nonexistentLocalTime", "ambiguousLocalTime",
   "duplicate", "invalid", "save", "timerChanged", "feedingFuture", "feedingOverlap", "feedingDuration",
-  "feedingAmount", "feedingTimer", "feedingChild", "feedingInvalid",
+  "feedingAmount", "feedingTimer", "feedingChild", "feedingInvalid", "timerStopped", "timerStartChanged",
   "unconfirmed", "timeout", "connection", "server", "authorization",
 ]);
 const releasePattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
