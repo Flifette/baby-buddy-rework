@@ -150,6 +150,62 @@ class MilkWasteFeedingLinkTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()
 
+    def test_duplicate_creates_from_two_devices_only_write_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        payloads = (
+            {**self.payload, "request_id": "a" * 32, "feeding_id": 42},
+            {**self.payload, "request_id": "b" * 32, "feeding_id": 42, "time": "2026-08-10T22:00:00Z"},
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda data: self.client.post("/api/milk-waste", json=data), payloads))
+        self.assertCountEqual([result.status_code for result in responses], [201, 200])
+        self.assertEqual(responses[0].json(), responses[1].json())
+        self.assertEqual(server.read_milk_waste_entries(), [responses[0].json()])
+        self.assertNotIn("request_id", responses[0].json())
+
+    def test_retry_after_edit_never_reverts_the_edit_or_creates_another_entry(self):
+        payload = {**self.payload, "request_id": "7" * 32, "feeding_id": None}
+        original = self.create(**payload)
+        replay = self.client.post("/api/milk-waste", json=payload)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), original)
+        changed = self.update(original["id"], amount=18)
+        before = self.storage.read_bytes()
+        for data in (payload, {**payload, "child": 2}, {**payload, "note": "Edited draft"}):
+            with self.subTest(data=data):
+                self.assertEqual(self.client.post("/api/milk-waste", json=data).status_code, 409)
+        self.assertEqual(self.storage.read_bytes(), before)
+        self.assertEqual(server.read_milk_waste_entries(), [changed])
+
+    def test_old_client_duplicate_at_capacity_is_a_read_only_success(self):
+        original = self.create(feeding_id=41, note="Note")
+        before = self.storage.read_bytes()
+        with patch.object(server, "MAX_MILK_WASTE_ENTRIES", 1):
+            retry = self.client.post("/api/milk-waste", json={
+                **self.payload, "feeding_id": 41, "note": " Note ", "amount": "10.0",
+            })
+            self.assertEqual(retry.status_code, 200)
+            self.assertEqual(retry.json(), original)
+            self.assertEqual(self.client.post("/api/milk-waste", json=self.payload).status_code, 507)
+        self.assertEqual(self.storage.read_bytes(), before)
+
+    def test_same_amount_does_not_collapse_distinct_occurrences(self):
+        original = self.create(feeding_id=42)
+        for changes in ({"note": "Other"}, {"feeding_id": 43}, {"child": 2},
+                        {"time": "2026-08-11T00:00:00.001+02:00"}, {"time": "2026-08-10T22:00:00"}):
+            with self.subTest(changes=changes):
+                other = self.create(**{"feeding_id": 42, **changes})
+                self.assertNotEqual(other["id"], original["id"])
+        self.assertEqual(len(server.read_milk_waste_entries()), 6)
+
+    def test_invalid_request_ids_cannot_be_used_as_record_ids(self):
+        for key in (None, True, 123, [], {}, "bad", "x" * 32, "0" * 33):
+            with self.subTest(key=key):
+                result = self.client.post("/api/milk-waste", json={**self.payload, "request_id": key})
+                self.assertEqual(result.status_code, 422)
+        self.assertFalse(self.storage.exists())
+
     def test_create_and_list_distinguish_omitted_null_and_linked(self):
         omitted = self.create()
         independent = self.create(feeding_id=None)

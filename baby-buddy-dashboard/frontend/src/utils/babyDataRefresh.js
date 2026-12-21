@@ -5,6 +5,43 @@ const PERIOD_DAYS = { day: 1, week: 7, month: 30, halfyear: 183, year: 365 };
 const PAGE_SIZE = 500;
 const MAX_PAGES = 200;
 
+export function fixChildPicture(child) {
+  const picture = child?.picture;
+  if (picture == null) return child;
+  if (typeof picture === "string" && /^(?:https?:\/\/[^/]|\/media\/)/i.test(picture)) {
+    try {
+      const { pathname } = new URL(picture, "https://baby-buddy.invalid");
+      if (pathname.startsWith("/media/") && !pathname.endsWith("/")) {
+        return { ...child, picture: `./api/media${pathname}` };
+      }
+    } catch { /* Invalid images use the avatar fallback. */ }
+  }
+  return { ...child, picture: null };
+}
+
+// A write invalidates reads already in flight, not later reads. A timer may
+// have been stopped on another device before we ever read it back locally.
+export function createTimerSync(setTimers) {
+  let revision = 0;
+  return {
+    beginRead() {
+      const started = revision;
+      return (timers) => {
+        if (started === revision) setTimers(timers);
+      };
+    },
+    confirm(id, timer) {
+      revision++;
+      setTimers(previous => {
+        const byId = new Map((previous || []).map(entry => [String(entry.id), entry]));
+        if (timer) byId.set(String(id), timer);
+        else byId.delete(String(id));
+        return [...byId.values()];
+      });
+    },
+  };
+}
+
 function invalidList() {
   return new ApiError("Invalid activity list", { code: "request_invalid_response" });
 }
@@ -68,7 +105,8 @@ export function createSectionReads(api, child, period, tab, day, now) {
   const add = (key, read, params, transform = value => value) => {
     reads.push({ key, read: async (signal) => ({ [key]: transform(await readAllPages(read, params, signal)) }) });
   };
-  add("timers", api.getTimers, {}, entries => entries.filter(entry => entry.child == null || String(entry.child?.id ?? entry.child) === String(child)));
+  // Timers can be shared across children. Filter by the selected child in useTimers.
+  add("timers", api.getTimers, {});
   if (includeActivities) {
     add("feedings", api.getFeedings, times);
     // Include intervals that began before the local period but overlap it.

@@ -30,6 +30,7 @@ export function apiErrorTranslationKey(error) {
   const detail = `${error?.detail || ""} ${error?.message || ""}`.toLowerCase();
   if (!status && /failed to fetch|network|connexion|connection/.test(detail)) return "form.error.connection";
   if (status === 401 || status === 403) return "form.error.authorization";
+  if (status === 400 && timerNoLongerExists(error)) return "form.error.timerStopped";
   if (status === 409 || /already exists|déjà|duplicate|unique|overlap|chevauch|intersects the specified time period/.test(detail)) return "form.error.duplicate";
   if (status === 400 || /required|invalid|not a valid|incorrect|must be|ensure this/.test(detail)) return "form.error.invalid";
   if (status >= 500) return "form.error.server";
@@ -111,6 +112,14 @@ function normalizeValidationMessage(value) {
     .replace(/[\u0300-\u036f]/g, "").replace(/’/g, "'").trim().toLowerCase();
 }
 
+// A timer can disappear after the last refresh but before the activity POST.
+// Only treat a missing timer as final, not a permission or transport failure.
+function timerNoLongerExists(error) {
+  return feedingValidationMessages(error, "").some(({ field, code, message }) =>
+    field === "timer" && (code === "does_not_exist" ||
+      /\b(no longer exists|does not exist|n'existe (pas|plus)|nao existe)\b/.test(normalizeValidationMessage(message))));
+}
+
 // Only known translation keys, field names and an HTTP status leave this function.
 // In particular, upstream overlap messages can contain an HTML link and exact times.
 export function feedingApiErrorInfo(error) {
@@ -146,7 +155,8 @@ export function feedingApiErrorInfo(error) {
     return { key: "form.error.feedingAmount", fields: fields(), status };
   }
   if (knownFields.size === 1 && knownFields.has("timer")) {
-    return { key: "form.error.feedingTimer", fields: fields(), status };
+    const key = status === 400 && timerNoLongerExists(error) ? "form.error.timerStopped" : "form.error.feedingTimer";
+    return { key, fields: fields(), status };
   }
   if (knownFields.size === 1 && knownFields.has("child")) {
     return { key: "form.error.feedingChild", fields: fields(), status };

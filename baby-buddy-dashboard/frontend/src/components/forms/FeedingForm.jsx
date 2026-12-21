@@ -28,7 +28,7 @@ const METHODS = [
   { value: "self fed", key: "feeding.method.selfFed" },
 ];
 
-export default function FeedingForm({ childId, timerId, entry, onDone, onClose }) {
+export default function FeedingForm({ childId, timerId, timerError, onTimerStopped, entry, onDone, onClose }) {
   const units = useUnits();
   const { t } = useLanguage();
   const typeOptions = TYPES.map((option) => ({ ...option, label: t(option.key) }));
@@ -73,7 +73,7 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || timerError) return;
     clearIssue();
     const draft = { type, method, amount, start, end, notes, originalStart, originalEnd, shiftedEnd };
     const operation = isEdit ? "edit" : timerId ? "timer" : "create";
@@ -108,7 +108,9 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
       }
       onDone();
     } catch (requestError) {
-      setIssue({ ...feedingApiErrorInfo(requestError), diagnostic });
+      const info = feedingApiErrorInfo(requestError);
+      if (timerId && info.key === "form.error.timerStopped") onTimerStopped();
+      setIssue({ ...info, diagnostic });
       setSaving(false);
     }
   };
@@ -175,9 +177,9 @@ export default function FeedingForm({ childId, timerId, entry, onDone, onClose }
             placeholder={t("common.optional")}
           />
         </FormField>
-        {issue && <div id={errorId}><FormError>{t(issue.key)}</FormError></div>}
+        {(timerError || issue) && <div id={errorId}><FormError>{t(timerError || issue.key)}</FormError></div>}
         <FormDiagnostics details={issue} activity="feeding" />
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving || !!timerError}>
           {saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving} onConfirm={remove} />}</div>
       </form>

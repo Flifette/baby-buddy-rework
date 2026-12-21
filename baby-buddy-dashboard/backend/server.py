@@ -277,11 +277,44 @@ async def get_milk_waste(child: int | None = None, start_min: str | None = None,
     return [entry for _, entry in dated_entries] + undated_entries
 
 
+def milk_waste_signature(entry: dict) -> tuple | None:
+    # Compare exact instants, without guessing an offset for legacy local times.
+    # An omitted link enables legacy matching; null explicitly disables it.
+    try:
+        instant = datetime.fromisoformat(entry["time"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return (
+        entry.get("child"), instant, entry.get("amount"), entry.get("note", ""),
+        "feeding_id" in entry, entry.get("feeding_id"),
+    )
+
+
 @app.post("/api/milk-waste", status_code=201)
-async def create_milk_waste(request: Request):
-    entry = validate_milk_waste(await read_json_object(request))
+async def create_milk_waste(request: Request, response: Response):
+    payload = await read_json_object(request)
+    entry = validate_milk_waste(payload)
+    if "request_id" in payload:
+        request_id = payload["request_id"]
+        if not isinstance(request_id, str) or len(request_id) != 32 or any(
+            c not in "0123456789abcdef" for c in request_id
+        ):
+            raise HTTPException(422, "Invalid milk waste request ID")
+        # A stable ID survives edits and restarts without a second store.
+        entry["id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:baby-buddy-rework:milk-waste:{request_id}"))
+    signature = milk_waste_signature(entry)
     async with milk_waste_lock:
         entries = read_milk_waste_entries()
+        # Check before the storage cap: an acknowledged retry never needs space.
+        if "request_id" in payload:
+            previous = next((item for item in entries if item.get("id") == entry["id"]), None)
+            if previous is not None and milk_waste_signature(previous) != signature:
+                # Do not undo a later edit or silently discard a changed draft.
+                raise HTTPException(409, "Milk waste request already saved with different values")
+        for item in entries:
+            if milk_waste_signature(item) == signature:
+                response.status_code = 200
+                return item
         if len(entries) >= MAX_MILK_WASTE_ENTRIES:
             raise HTTPException(507, "Milk waste occurrence limit exceeded")
         entries.append(entry)

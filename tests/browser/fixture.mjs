@@ -104,6 +104,7 @@ export async function startFixture(test) {
     end: new Date(Date.now() - 21_300_000).toISOString(),
   };
   const state = {
+    child: { ...fixtureChild }, timerPatches: [], stopOnTimerPatch: false,
     timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, stockPumpingUnavailable: false, sleepPosts: [],
     feedingRejection: null, feedingPatchRejection: null, feedingPosts: [], feedingPatches: [],
     weights: [], heights: [], temperatures: [],
@@ -132,8 +133,20 @@ export async function startFixture(test) {
 
     if (!path.startsWith("/api/")) return reply(response, 404, {});
     if (incoming.headers.authorization !== `Token ${token}`) return reply(response, 401, {});
-    if (path === "/api/children/") return reply(response, 200, list([fixtureChild]));
+    if (path === "/api/children/") return reply(response, 200, list([state.child]));
     if (path === "/api/timers/") return reply(response, 200, list(state.timer ? [state.timer] : []));
+    if (state.timer && path === `/api/timers/${state.timer.id}/` && incoming.method === "PATCH") {
+      try {
+        const data = await readJson(incoming);
+        state.timerPatches.push(data);
+        const saved = { ...state.timer, ...data };
+        // A second device can stop the timer before the dashboard reads it back.
+        state.timer = state.stopOnTimerPatch ? null : saved;
+        return reply(response, 200, saved);
+      } catch {
+        return reply(response, 400, { detail: "Invalid fixture request" });
+      }
+    }
     if (path === "/api/pumping/" && incoming.method === "GET" && state.stockPumpingUnavailable) {
       const params = new URL(incoming.url, "http://127.0.0.1").searchParams;
       if (!params.has("start_min")) return reply(response, 503, { detail: "Fixture stock unavailable" });

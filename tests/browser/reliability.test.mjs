@@ -9,7 +9,101 @@ const engines = [
 ];
 const timeout = (Number(process.env.BABY_BUDDY_TEST_BACKEND_STARTUP_MS) || 30_000) + 60_000;
 
+// Returning online refreshes the data without moving focus out of the datetime input.
+async function readTimers(page, trigger = () => page.evaluate(() => window.dispatchEvent(new Event("online")))) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/timers/")),
+    trigger(),
+  ]);
+  assert.equal(response.status(), 200);
+  await page.locator('button.refresh-btn[aria-busy="false"]').waitFor({ state: "attached" });
+  return (await response.json()).results;
+}
+
 for (const { name, browserType, device, language } of engines) {
+  test(`${name} distinguishes a timer refresh from a concurrent edit and drops a stopped timer after PATCH`, { timeout }, async (t) => {
+    const { state, url } = await startFixture(t);
+    const browser = await browserType.launch();
+    try {
+      const page = await browser.newPage({ ...device, timezoneId: "UTC" });
+      page.setDefaultTimeout(10_000);
+      await page.addInitScript((lang) => localStorage.setItem("baby-buddy-language", lang), language);
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      const timer = page.locator(".timer-bar");
+      const input = timer.locator(".timer-edit-input");
+      const changed = page.getByRole("alert").filter({
+        hasText: language === "fr" ? /minuteur a été modifié ailleurs/i : /timer was edited elsewhere/i,
+      });
+      const draft = new Date(Date.now() - 1_200_000).toISOString().slice(0, 16);
+      const edit = async () => {
+        await timer.locator(".timer-elapsed").tap();
+        await input.evaluate((e, value) => {
+          e.focus();
+          e.value = value;
+          e.dispatchEvent(new Event("input", { bubbles: true }));
+        }, draft);
+      };
+
+      // Another device really changed the start time while the editor was open.
+      await edit();
+      state.timer.start = new Date(Date.now() - 900_000).toISOString();
+      await readTimers(page);
+      await input.blur();
+      await changed.waitFor();
+      assert.deepEqual(state.timerPatches, []);
+
+      // A fresh object with the same instant is not another edit.
+      await edit();
+      await readTimers(page);
+      assert.equal(await input.inputValue(), draft);
+      state.stopOnTimerPatch = true;
+      const firstRead = await readTimers(page, () => input.blur());
+      assert.deepEqual(state.timerPatches, [{ start: `${draft}:00.000Z` }]);
+      assert.equal(await changed.count(), 0);
+      assert.deepEqual(firstRead, []);
+      assert.deepEqual(await readTimers(page), []);
+      await timer.waitFor({ state: "detached" });
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test(`${name} falls back from a broken avatar and keeps a note when another device stops the timer`, { timeout }, async (t) => {
+    const { state, url } = await startFixture(t);
+    state.child.picture = new URL("/media/missing.jpg", url).href;
+    const browser = await browserType.launch();
+    try {
+      const french = language === "fr";
+      const page = await browser.newPage({ ...device });
+      page.setDefaultTimeout(10_000);
+      await page.addInitScript((lang) => localStorage.setItem("baby-buddy-language", lang), language);
+      await page.route("**/api/media/**", route => route.fulfill({ status: 404 }));
+      await Promise.all([
+        page.waitForResponse(r => r.url().endsWith("/missing.jpg") && r.status() === 404),
+        page.goto(url, { waitUntil: "domcontentloaded" }),
+      ]);
+      await page.locator(".avatar svg").waitFor();
+      assert.equal(await page.locator(".avatar img").count(), 0);
+
+      await page.locator(".timer-bar .timer-save-btn").tap();
+      const dialog = page.getByRole("dialog");
+      const note = dialog.getByPlaceholder(french ? "Facultative" : "Optional", { exact: true });
+      const save = dialog.getByRole("button", { name: french ? "Enregistrer le sommeil" : "Save sleep", exact: true });
+      await note.fill("Keep this draft");
+      assert.equal(await save.isEnabled(), true);
+      state.timer = null;
+      await readTimers(page);
+      await dialog.getByRole("alert").filter({
+        hasText: french ? /minuteur a déjà été arrêté/i : /timer has already stopped/i,
+      }).waitFor();
+      assert.equal(await save.isDisabled(), true);
+      assert.equal(await note.inputValue(), "Keep this draft");
+      assert.deepEqual(state.sleepPosts, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name} keeps its data and can save a timer after a temporary failure`, { timeout }, async (t) => {
     const { state, url } = await startFixture(t);
     const browser = await browserType.launch();

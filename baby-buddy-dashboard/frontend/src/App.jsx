@@ -104,7 +104,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("overview");
   const [day, setDay] = useState(() => new Date());
   const data = useBabyData(period, { activeTab, day });
-  const timer = useTimers(data.timers, data.child?.id, data.refetch);
+  const timer = useTimers(data.timers, data.child?.id, data.refetch, data.confirmTimer);
   const [modal, setModal] = useState(null);
   const [showActions, setShowActions] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState("tracking");
@@ -135,6 +135,12 @@ export default function App() {
   );
 }
 
+function ChildAvatar({ picture, name }) {
+  const [unavailable, setUnavailable] = useState(false);
+  if (!picture || unavailable) return <Icons.Baby />;
+  return <img src={picture} alt={name} className="avatar-img" onError={() => setUnavailable(true)} />;
+}
+
 function TimerElapsed({ start, label, onEdit, disabled }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -161,7 +167,21 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
   const children = Array.isArray(data.children) ? data.children : [];
   const activeTimers = Array.isArray(timer.activeTimers) ? timer.activeTimers : [];
   const timerToDiscard = activeTimers.find(entry => entry.id === discardTimerId);
+  const currentTimer = activeTimers.find(entry => entry.id === modal?.timerId);
+  let timerError = null;
+  if (modal?.timerId != null && data.timersReady) {
+    if (!currentTimer) timerError = "form.error.timerStopped";
+    else if (currentTimer.start.getTime() !== modal.timerStart.getTime()) timerError = "form.error.timerStartChanged";
+  }
   const closeModal = () => setModal((current) => current === modal ? null : current);
+  const timerProps = {
+    timerId: modal?.timerId,
+    timerError,
+    onTimerStopped: () => {
+      timer.confirmTimerSaved(modal.timerId);
+      data.refetch();
+    },
+  };
   const handleFormDone = () => {
     if (modal?.timerId != null) timer.confirmTimerSaved(modal.timerId);
     closeModal();
@@ -179,11 +199,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       <header className="app-header fade-in">
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div className="avatar">
-            {data.child?.picture ? (
-              <img src={data.child.picture} alt={data.child.first_name} className="avatar-img" />
-            ) : (
-              <Icons.Baby />
-            )}
+            <ChildAvatar key={data.child?.picture} picture={data.child?.picture} name={data.child?.first_name} />
           </div>
           <div>
             <div className="baby-name-row">
@@ -278,7 +294,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
                   const value = e.currentTarget.value;
                   if (e.currentTarget.dataset.cancelEdit !== "true" && value !== timerOriginal.input) {
                     const result = resolveActivityDatetime(value, "start");
-                    if (timerEntry.start !== timerOriginal.start) {
+                    if (timerEntry.start.getTime() !== timerOriginal.start.getTime()) {
                       setTimerDraftError({ id: timerEntry.id, error: "form.error.timerChanged", field: "start" });
                     } else if (result.error) setTimerDraftError({ id: timerEntry.id, ...result });
                     else void timer.editTimer(timerEntry, result.value);
@@ -524,7 +540,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "feeding" && (
         <FeedingForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           entry={modal.entry}
           onDone={handleFormDone}
           onClose={closeModal}
@@ -533,7 +549,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "sleep" && (
         <SleepForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           timerStart={modal.timerStart}
           entry={modal.entry}
           sleepEntries={data.sleepEntries}
@@ -560,7 +576,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "tummy" && (
         <TummyTimeForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           entry={modal.entry}
           onDone={handleFormDone}
           onClose={closeModal}

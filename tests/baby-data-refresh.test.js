@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../baby-buddy-dashboard/frontend/src/api.js";
 import {
-  createRefreshLoop, createSectionReads, dataScope, readAllPages, refreshSections,
+  createRefreshLoop, createSectionReads, createTimerSync, dataScope, fixChildPicture, readAllPages, refreshSections,
 } from "../baby-buddy-dashboard/frontend/src/utils/babyDataRefresh.js";
 
 function deferred() {
@@ -10,6 +10,64 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test("les photos Baby Buddy passent par le proxy local ou utilisent l’avatar par défaut", () => {
+  for (const picture of ["/media/child.png", "https://example.invalid/media/child.png?version=1#test"]) {
+    assert.deepEqual(fixChildPicture({ id: 2, picture }), { id: 2, picture: "./api/media/media/child.png" });
+  }
+  for (const picture of [null, "", "wrong", "https://[invalid", "/media/../other", "//example.invalid/media/child.png", "data:image/png,invalid"]) {
+    assert.equal(fixChildPicture({ picture }).picture, null);
+  }
+});
+
+test("seules les lectures démarrées après l’écriture peuvent remplacer un minuteur confirmé", () => {
+  let timers = [];
+  const sync = createTimerSync(next => { timers = typeof next === "function" ? next(timers) : next; });
+  const created = { id: 12, child: 1, start: "2026-01-01T10:00:00Z" };
+  const edited = { ...created, start: "2026-01-01T09:00:00Z" };
+
+  const beforeCreation = sync.beginRead();
+  sync.confirm(created.id, created);
+  beforeCreation([]);
+  assert.deepEqual(timers, [created]);
+  // Another device already stopped the timer before our first read-back.
+  sync.beginRead()([]);
+  assert.deepEqual(timers, []);
+
+  sync.beginRead()([created]);
+  const beforeEdit = sync.beginRead();
+  sync.confirm(created.id, edited);
+  beforeEdit([created]);
+  assert.deepEqual(timers, [edited]);
+  sync.beginRead()([created]);
+  assert.deepEqual(timers, [created], "une modification distante fait autorité");
+
+  const beforeStop = sync.beginRead();
+  sync.confirm(String(created.id), null);
+  beforeStop([created]);
+  assert.deepEqual(timers, []);
+});
+
+test("une lecture en échec ne vaut pas une liste de minuteurs vide", async () => {
+  const shared = { id: 1, child: null };
+  const sibling = { id: 2, child: 2 };
+  let timers = [shared];
+  const sync = createTimerSync(next => { timers = typeof next === "function" ? next(timers) : next; });
+  const read = async (getTimers) => {
+    const { reads } = createSectionReads({ getTimers }, 1, "week", "overview");
+    const apply = sync.beginRead();
+    await refreshSections(reads.filter(r => r.key === "timers"), new AbortController().signal, (_, { data }) => {
+      if (data) apply(data.timers);
+    });
+  };
+  await read(async () => { throw new Error("offline"); });
+  assert.deepEqual(timers, [shared]);
+  await read(async () => [shared, sibling]);
+  sync.confirm(shared.id, null);
+  assert.deepEqual(timers, [sibling]);
+  await read(async () => []);
+  assert.deepEqual(timers, []);
+});
 
 test("le rafraîchissement ne se chevauche pas et regroupe les demandes après une écriture", async () => {
   const first = deferred();
