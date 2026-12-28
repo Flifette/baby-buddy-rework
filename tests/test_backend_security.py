@@ -137,6 +137,10 @@ class MilkWasteFeedingLinkTests(unittest.TestCase):
         self.upstream = self.enterContext(patch.object(
             server, "fetch_baby_buddy_api", side_effect=AssertionError("Storage must remain local"),
         ))
+        self.bottle = {"method": "bottle", "type": "breast milk", "child": 1, "amount": "100.0"}
+        self.read_bottle = self.enterContext(patch.object(
+            server, "read_milk_bottle", side_effect=lambda feeding_id: {**self.bottle, "id": feeding_id},
+        ))
         self.client = self.enterContext(TestClient(server.app))
         self.addCleanup(self.upstream.assert_not_called)
 
@@ -195,9 +199,79 @@ class MilkWasteFeedingLinkTests(unittest.TestCase):
         for changes in ({"note": "Other"}, {"feeding_id": 43}, {"child": 2},
                         {"time": "2026-08-11T00:00:00.001+02:00"}, {"time": "2026-08-10T22:00:00"}):
             with self.subTest(changes=changes):
+                self.bottle["child"] = changes.get("child", 1)
                 other = self.create(**{"feeding_id": 42, **changes})
                 self.assertNotEqual(other["id"], original["id"])
         self.assertEqual(len(server.read_milk_waste_entries()), 6)
+
+    def test_bottle_limit_counts_only_explicit_links_across_dates_and_excludes_the_current_entry(self):
+        self.create(amount=500)
+        self.create(amount=500, feeding_id=None)
+        self.create(amount=100, feeding_id=41)
+        self.create(amount=40.1, feeding_id=42, time="2026-08-10T23:59:00+02:00")
+        entry = self.create(amount=10, feeding_id=42)
+        endpoint = "/api/milk-waste/" + entry["id"]
+        self.assertEqual(self.client.patch(endpoint, json={"amount": 59.9}).status_code, 200)
+        before = self.storage.read_bytes()
+        for result in (
+            self.client.patch(endpoint, json={"amount": 60}),
+            self.client.patch(endpoint, json={"feeding_id": 41}),
+            self.client.post("/api/milk-waste", json={**self.payload, "feeding_id": 42, "amount": 1}),
+        ):
+            self.assertEqual(result.status_code, 422)
+            self.assertEqual(result.json()["detail"], {"code": "milk_waste_over_capacity"})
+        self.assertEqual(self.storage.read_bytes(), before)
+
+    def test_retry_at_full_capacity_and_note_edits_do_not_require_the_bottle(self):
+        data = {**self.payload, "amount": 100, "feeding_id": 42, "request_id": "f" * 32}
+        entry = self.create(**data)
+        self.read_bottle.reset_mock()
+        self.read_bottle.side_effect = AssertionError("Unexpected bottle read")
+        retry = self.client.post("/api/milk-waste", json=data)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json(), entry)
+        endpoint = "/api/milk-waste/" + entry["id"]
+        for changes in ({"note": "Updated"}, {"time": "2026-08-11T00:01:00Z"}, {"feeding_id": None}):
+            self.assertEqual(self.client.patch(endpoint, json=changes).status_code, 200)
+        self.read_bottle.assert_not_called()
+
+    def test_two_devices_cannot_allocate_the_same_remaining_milk(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        payloads = [{**self.payload, "feeding_id": 42, "amount": weight} for weight in (60, 70)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda data: self.client.post("/api/milk-waste", json=data), payloads))
+        self.assertCountEqual([result.status_code for result in results], [201, 422])
+        self.assertEqual(len(server.read_milk_waste_entries()), 1)
+
+    def test_new_links_require_the_matching_breast_milk_bottle(self):
+        for change in ({"child": 2}, {"type": "formula"}, {"method": "left breast"}, {"amount": None}):
+            with self.subTest(change=change), patch.dict(self.bottle, change):
+                result = self.client.post("/api/milk-waste", json={**self.payload, "feeding_id": 42})
+                self.assertEqual(result.status_code, 409)
+                self.assertEqual(result.json()["detail"], {"code": "milk_waste_bottle_unavailable"})
+        self.assertFalse(self.storage.exists())
+
+    def test_linking_legacy_numeric_strings_keeps_fields_and_counts_the_existing_amount(self):
+        stored = {**self.payload, "id": "legacy", "child": "1", "amount": "80", "extra": "keep"}
+        server.write_milk_waste_entries([stored])
+        endpoint = "/api/milk-waste/legacy"
+        result = self.client.patch(endpoint, json={"feeding_id": 42})
+        self.assertEqual(result.json(), {**stored, "feeding_id": 42})
+        result = self.client.post("/api/milk-waste", json={**self.payload, "feeding_id": 42, "amount": 21})
+        self.assertEqual(result.status_code, 422)
+
+    def test_bottle_cannot_be_reduced_below_the_linked_total(self):
+        self.create(amount=30, feeding_id=42)
+        self.create(amount=20, feeding_id=42)
+        for method in ("PATCH", "PUT"):
+            result = self.client.request(method, "/api/baby-buddy/feedings/42/", json={"amount": 49})
+            self.assertEqual(result.status_code, 422)
+            self.assertEqual(result.json()["detail"], {"code": "feeding_below_waste"})
+        server.check_feeding_amount(42, b'{"amount":50}')
+        server.check_feeding_amount(42, b'{"notes":"Note"}')
+        server.check_feeding_amount(41, b'{"amount":1}')
+        server.check_feeding_amount(41, b'{"amount":-1}')
 
     def test_invalid_request_ids_cannot_be_used_as_record_ids(self):
         for key in (None, True, 123, [], {}, "bad", "x" * 32, "0" * 33):

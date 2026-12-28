@@ -1,7 +1,8 @@
 import { useUnits } from "../utils/units";
 import { useLanguage } from "../utils/i18n";
+import { chartTooltipItems } from "../utils/formatters";
 
-export default function CustomTooltip({ active, payload, label, labelFormatter, formatValue }) {
+export default function CustomTooltip({ active, payload, label, labelFormatter, formatValue, showZeroAmount = false }) {
   const units = useUnits();
   const { t } = useLanguage();
   if (!active || !payload?.length) return null;
@@ -21,7 +22,7 @@ export default function CustomTooltip({ active, payload, label, labelFormatter, 
       }}
     >
       <div style={{ fontWeight: 600, marginBottom: 4 }}>{formattedLabel}</div>
-      {payload.filter((p) => Number(p.value) !== 0 || payload.length === 1).map((p, i) => {
+      {chartTooltipItems(payload, showZeroAmount).map((p, i) => {
         const dataKey = p.dataKey || p.name;
         const value = dataKey === "hours" ? Number(p.value || 0).toFixed(1) : p.value;
         const displayed = formatValue?.(p.value, dataKey, p.payload);

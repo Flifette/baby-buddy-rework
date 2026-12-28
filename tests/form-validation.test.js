@@ -54,6 +54,19 @@ function feedingError(detail, status = 400) {
   return new ApiError(`API error ${status}`, { status, detail: JSON.stringify(detail) });
 }
 
+test("distingue le cumul de lait non bu, le biberon perdu et une baisse du volume proposé", () => {
+  for (const [code, key] of [
+    ["milk_waste_over_capacity", "form.error.milkWasteOverCapacity"],
+    ["milk_waste_bottle_unavailable", "form.milkWaste.selectedBottleUnavailable"],
+  ]) {
+    assert.equal(apiErrorTranslationKey(new ApiError("API error 409", { status: 409, code })), key);
+    assert.ok(fr[key] && en[key]);
+  }
+  const info = feedingApiErrorInfo(new ApiError("API error 422", { status: 422, code: "feeding_below_waste" }));
+  assert.deepEqual(info, { key: "form.error.feedingBelowWaste", fields: ["amount"], status: 422 });
+  assert.ok(fr[info.key] && en[info.key]);
+});
+
 test("classe une date future de repas dans les réponses structurées de Baby Buddy", () => {
   for (const message of [
     "Date/time can not be in the future.",

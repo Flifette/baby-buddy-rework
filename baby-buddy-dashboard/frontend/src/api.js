@@ -47,6 +47,14 @@ async function jsonRequest(url, { signal, ...options } = {}) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        const upstream = data?.detail?.code === "baby_buddy_authorization";
+        const ingress = globalThis.location?.pathname?.startsWith("/api/hassio_ingress/");
+        const code = upstream ? "baby_buddy_authorization"
+          : !ingress ? "dashboard_access"
+          : response.status === 401 ? "ingress_session" : "ingress_forbidden";
+        throw new ApiError(`API error ${response.status}`, { status: response.status, code });
+      }
       const detail = data && JSON.stringify(data);
       const code = data?.detail?.code;
       const uncertain = !read && (code === "baby_buddy_unconfirmed_write"

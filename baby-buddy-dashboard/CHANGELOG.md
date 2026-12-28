@@ -1,5 +1,25 @@
 # Changelog
 
+# 1.7.5
+
+## Français
+
+- Si la session Home Assistant expire, le formulaire de repas garde la saisie et permet de vérifier la connexion sans renvoyer le repas. Le message distingue ce cas d’un refus de Baby Buddy.
+- La vue Journée passe au jour suivant à minuit ou au réveil de la tablette. Si vous consultez une autre date, elle reste sélectionnée.
+- Dans Croissance, un biberon entièrement refusé compte pour 0 mL dans le graphique et la moyenne. Une tétée sans quantité reste distincte.
+- Le formulaire signale quand le total du lait non bu dépasse la quantité du biberon. Les saisies existantes sont conservées.
+- L’âge affiché tient compte de la longueur réelle des mois et des changements d’heure.
+- Mise à jour de la dépendance de compilation `semver` vers la version 6.3.2.
+
+## English
+
+- If your Home Assistant session expires, the feeding form keeps your draft and lets you check the connection without resubmitting. The message distinguishes this from Baby Buddy denying access.
+- The Day view rolls over at midnight or when the tablet wakes up. If you’re looking at a different date, it stays selected.
+- In Growth, a fully refused bottle counts as 0 mL in the chart and the average. Nursing sessions without a measured amount remain separate.
+- The form warns you when the total uneaten milk exceeds the amount in the bottle. Existing entries are kept.
+- The displayed age now accounts for the actual length of each month and daylight saving changes.
+- Updated the `semver` build dependency to 6.3.2.
+
 # 1.7.4
 
 ## Français

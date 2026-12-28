@@ -101,6 +101,15 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
       } catch (error) {
         if (signal.aborted) return;
         setChildrenError(error);
+        if (error.code === "ingress_session" || error.code === "ingress_forbidden") {
+          // All sections use the same Ingress session. Keep the last snapshot
+          // and let the next normal refresh recheck access with one read.
+          setRefreshingKey(null);
+          updateSnapshot(scopeKey(active?.id, activeTab, period, dayKey), previous => ({
+            ...previous, complete: true, fullError: error,
+          }));
+          return;
+        }
       } finally {
         if (!signal.aborted) setChildrenReady(true);
       }
@@ -194,13 +203,14 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
   const errors = demo ? {} : { ...snapshot.errors };
   if (!demo && childrenError) errors.children = childrenError;
   if (offline && !demo) errors.connection = new ApiError("Offline", { code: "request_network" });
+  const accessBlocked = childrenError?.code === "ingress_session" || childrenError?.code === "ingress_forbidden";
   const availability = Object.fromEntries(ACTIVITY_SECTIONS.map(section => [
     section,
-    demo ? "ready" : activityAvailability(Object.hasOwn(data, section), errors[section] || offline, snapshot.complete),
+    demo ? "ready" : activityAvailability(Object.hasOwn(data, section), errors[section] || offline || accessBlocked, snapshot.complete),
   ]));
   const stockState = demo ? "ready" : activityAvailability(
     Boolean(stock),
-    stock?.stale || errors.stock || offline || (period === "all" && (errors.feedings || errors.pumping)),
+    stock?.stale || errors.stock || offline || accessBlocked || (period === "all" && (errors.feedings || errors.pumping)),
     snapshot.complete,
   );
 

@@ -226,3 +226,25 @@ test("une réponse 408 générique ne confirme pas l'échec d'une écriture", as
   context.mock.method(globalThis, "fetch", async () => new Response("Request timeout", { status: 408 }));
   await assert.rejects(api.createSleep({ child: 1 }), { status: 408, code: "request_unconfirmed_write", uncertain: true });
 });
+
+test("les refus de Baby Buddy, du dashboard et de Home Assistant restent distincts sans rejouer le repas", async (context) => {
+  const savedLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  context.after(() => {
+    if (savedLocation) Object.defineProperty(globalThis, "location", savedLocation);
+    else delete globalThis.location;
+  });
+  let response;
+  const fetchMock = context.mock.method(globalThis, "fetch", async () => response);
+  for (const [pathname, status, upstream, code] of [
+    ["/", 401, false, "dashboard_access"],
+    ["/api/hassio_ingress/test/", 401, false, "ingress_session"],
+    ["/api/hassio_ingress/test/", 403, false, "ingress_forbidden"],
+    ["/api/hassio_ingress/test/", 401, true, "baby_buddy_authorization"],
+    ["/api/hassio_ingress/test/", 403, true, "baby_buddy_authorization"],
+  ]) {
+    Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname } });
+    response = new Response(upstream ? '{"detail":{"code":"baby_buddy_authorization"}}' : 'PRIVATE_BODY', { status });
+    await assert.rejects(api.createFeeding({ amount: 160 }), { status, code, uncertain: false, detail: undefined });
+  }
+  assert.equal(fetchMock.mock.callCount(), 5);
+});

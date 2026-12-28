@@ -30,19 +30,28 @@ export function growthMeasurementDate(value) {
   return date && Number.isFinite(date.getTime()) ? date : null;
 }
 
-export function getAge(birthDate, language = "fr") {
-  const birth = new Date(birthDate);
-  const now = new Date();
-  let months =
-    (now.getFullYear() - birth.getFullYear()) * 12 +
-    (now.getMonth() - birth.getMonth());
-  const days = now.getDate() - birth.getDate();
-  if (days < 0) months--;
-  const adjustedDays = days < 0 ? 30 + days : days;
+export function getAge(birthDate, language = "fr", now = new Date()) {
+  const birth = growthMeasurementDate(birthDate);
+  if (!birth || !Number.isFinite(now.getTime())) return "—";
+  // Compare local calendar dates, independently of time zones and 23/25-hour days.
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const today = Date.UTC(year, month, now.getDate());
+  const anniversary = (m) => {
+    const lastDay = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
+    return Date.UTC(year, m, Math.min(birth.getDate(), lastDay));
+  };
+  let months = (year - birth.getFullYear()) * 12 + month - birth.getMonth();
+  let last = anniversary(month);
+  if (today < last) {
+    months--;
+    last = anniversary(month - 1);
+  }
+  const days = (today - last) / 86400000;
   if (months < 1)
-    return translate("age.days", { count: Math.max(0, Math.floor((now - birth) / 86400000)) }, language);
+    return translate("age.days", { count: months < 0 ? 0 : days }, language);
   if (months < 12)
-    return translate("age.months", { months, days: adjustedDays }, language);
+    return translate("age.months", { months, days }, language);
   const years = Math.floor(months / 12);
   const remainingMonths = months % 12;
   return translate("age.years", { years, months: remainingMonths }, language);
@@ -491,43 +500,52 @@ export function dailyFeedingTotals(entries, numDays = 30, subtractEntries = [], 
   return firstNonZero > 0 ? result.slice(firstNonZero) : result;
 }
 
+// A fully refused bottle is a measurement of zero, unlike a missing volume.
+export function growthFeedingAmount(entry) {
+  if (!isLiquidFeeding(entry) || isDirectBreastfeeding(entry)) return null;
+  const original = entry._originalAmount ?? entry.amount;
+  if (entry.amount == null || String(original).trim() === "") return null;
+  const amount = Number(entry.amount);
+  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+export function growthFeedingVolume(series, period) {
+  const measured = series.filter(point => point.amount != null);
+  if (!measured.length) return null;
+  const total = measured.reduce((sum, point) => sum + point.amount, 0);
+  return period === "day" ? total : Math.round(total / measured.length);
+}
+
+export function chartTooltipItems(payload, showZeroAmount = false) {
+  return payload.filter(item => item.value != null && (
+    Number(item.value) !== 0 || payload.length === 1 || (showZeroAmount && item.dataKey === "amount")
+  ));
+}
+
 export function dailyFeedingGrowthTotals(entries, numDays = 30, language = "fr") {
-  const addEntry = (totals, entry) => {
-    const key = entryDateStr(entry.start || entry.time || entry.date);
-    if (!key || !totals.has(key)) return;
-    const current = totals.get(key);
-    current.amount += liquidFeedingAmount(entry);
-    if (isDirectBreastfeeding(entry)) current.directCount += 1;
+  const dateOf = entry => entryDateStr(entry.start || entry.time || entry.date);
+  const days = numDays == null
+    ? [...new Set(entries.map(dateOf).filter(Boolean))].sort().map(dateStr => ({
+      dateStr,
+      label: new Date(`${dateStr}T12:00:00`).toLocaleDateString(localeFor(language), { month: "short", day: "numeric" }),
+    }))
+    : getLastNDays(numDays, language);
+  const totals = new Map(days.map(day => [day.dateStr, {
+    date: day.label, dateKey: day.dateStr, amount: null, directCount: 0, solidCount: 0,
+  }]));
+  for (const entry of entries) {
+    const current = totals.get(dateOf(entry));
+    if (!current) continue;
+    const amount = growthFeedingAmount(entry);
+    if (amount != null) current.amount = (current.amount ?? 0) + amount;
+    else if (isDirectBreastfeeding(entry)) current.directCount += 1;
     else if (entry.type === "solid food") current.solidCount += 1;
-  };
-
-  if (numDays == null) {
-    const keys = [...new Set(entries
-      .map((entry) => entryDateStr(entry.start || entry.time || entry.date))
-      .filter(Boolean))]
-      .sort();
-    const totals = new Map(keys.map((key) => [key, { amount: 0, directCount: 0, solidCount: 0 }]));
-    entries.forEach((entry) => addEntry(totals, entry));
-    return [...totals.entries()].map(([key, values]) => ({
-      date: new Date(`${key}T12:00:00`).toLocaleDateString(localeFor(language), { month: "short", day: "numeric" }),
-      dateKey: key,
-      amount: Math.max(0, Math.round(values.amount)),
-      directCount: values.directCount,
-      solidCount: values.solidCount,
-    }));
   }
-
-  const days = getLastNDays(numDays, language);
-  const totals = new Map(days.map((day) => [day.dateStr, { amount: 0, directCount: 0, solidCount: 0 }]));
-  entries.forEach((entry) => addEntry(totals, entry));
-  const result = days.map((day) => ({
-    date: day.label,
-    dateKey: day.dateStr,
-    amount: Math.max(0, Math.round(totals.get(day.dateStr).amount)),
-    directCount: totals.get(day.dateStr).directCount,
-    solidCount: totals.get(day.dateStr).solidCount,
-  }));
-  const firstActivity = result.findIndex((day) => day.amount > 0 || day.directCount > 0 || day.solidCount > 0);
+  const result = [...totals.values()];
+  for (const day of result) {
+    if (day.amount != null) day.amount = Math.round(day.amount);
+  }
+  const firstActivity = result.findIndex((day) => day.amount != null || day.directCount > 0 || day.solidCount > 0);
   return firstActivity > 0 ? result.slice(firstActivity) : result;
 }
 

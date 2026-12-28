@@ -12,7 +12,9 @@ const LOCAL_REASONS = new Set([
   "endBeforeStart", "invalidDateTime", "nonexistentLocalTime", "ambiguousLocalTime",
   "duplicate", "invalid", "save", "timerChanged", "feedingFuture", "feedingOverlap", "feedingDuration",
   "feedingAmount", "feedingTimer", "feedingChild", "feedingInvalid", "timerStopped", "timerStartChanged",
+  "feedingBelowWaste", "milkWasteOverCapacity",
   "unconfirmed", "timeout", "connection", "server", "authorization",
+  "ingressSession", "ingressForbidden", "dashboardAccess", "babyBuddyForbidden",
 ]);
 const releasePattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 

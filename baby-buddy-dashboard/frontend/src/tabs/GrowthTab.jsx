@@ -20,10 +20,9 @@ import ChartDetailBar from "../components/ChartDetailBar";
 import DayActivitiesModal from "../components/DayActivitiesModal";
 import { Icons } from "../components/Icons";
 import { colors } from "../utils/colors";
-import { isLiquidFeeding } from "../utils/displayUnitPreferences";
 import { useDisplayUnits } from "../utils/displayUnits";
 import { useUnits } from "../utils/units";
-import { toGrowthSeries, formatGrowthTick, dailyFeedingTotals, dailyFeedingGrowthTotals, dailySleepTotals, dailyTummyTotals, getEntriesForDateKey, parseDuration, applyMilkWasteToFeedings, growthMeasurementDate, liquidFeedingAmount, localDateKey, localDayWindow, sleepEntriesForDay } from "../utils/formatters";
+import { toGrowthSeries, formatGrowthTick, dailyFeedingTotals, dailyFeedingGrowthTotals, dailySleepTotals, dailyTummyTotals, getEntriesForDateKey, parseDuration, applyMilkWasteToFeedings, growthMeasurementDate, growthFeedingAmount, growthFeedingVolume, localDateKey, localDayWindow, sleepEntriesForDay } from "../utils/formatters";
 import { useLanguage } from "../utils/i18n";
 import { isDirectBreastfeeding } from "../utils/feedings";
 
@@ -74,7 +73,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
       return {
         date: formatHour(entry.start),
         timestamp: new Date(entry.start).getTime(),
-        amount: !directBreastfeeding && isLiquidFeeding(entry) ? liquidFeedingAmount(entry) : null,
+        amount: growthFeedingAmount(entry),
         directCount: directBreastfeeding ? 1 : null,
         solidCount: solid ? 1 : null,
         entry: entry._originalEntry || entry,
@@ -97,16 +96,12 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
   const latestHeight = latestMeasurement(heights);
 
   // Compute averages for stat cards
-  const feedingDays = feedingSeries.filter((d) => d.amount > 0);
-  const avgFeeding = feedingDays.length
-    ? Math.round(feedingDays.reduce((s, d) => s + d.amount, 0) / feedingDays.length)
-    : 0;
+  const feedingVolume = growthFeedingVolume(feedingSeries, period);
+  const hasFeedingVolume = feedingVolume != null;
   const sleepDays = sleepSeries.filter((d) => d.hours > 0);
   const avgSleep = sleepDays.length
     ? (sleepDays.reduce((s, d) => s + d.hours, 0) / sleepDays.length).toFixed(1)
     : 0;
-  const totalFeeding = netPeriodFeedings.reduce((sum, item) => sum + liquidFeedingAmount(item), 0);
-  const hasFeedingVolume = periodFeedings.some((item) => liquidFeedingAmount(item) > 0);
   const directBreastfeedingCount = periodFeedings.filter(isDirectBreastfeeding).length;
   const solidFeedingCount = periodFeedings.filter(item => item.type === "solid food" && !isDirectBreastfeeding(item)).length;
   const feedingCounts = [
@@ -123,7 +118,6 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
   const avgMilkWaste = wasteDays.length
     ? Math.round(wasteDays.reduce((sum, item) => sum + Number(item.amount || 0), 0) / wasteDays.length)
     : 0;
-  const feedingVolume = period === "day" ? totalFeeding : avgFeeding;
   const wasteVolume = period === "day" ? totalMilkWaste : avgMilkWaste;
   const displayFeedingUnit = display.unit("volume");
   const feedingColor = (key) => key === "directCount" ? colors.pumping : key === "solidCount" ? colors.growth : colors.feeding;
@@ -388,7 +382,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
         {/* Daily Feeding Totals */}
         {visibleTiles.feedingChart !== false ? (<div className="fade-in fade-in-5">
           <SectionCard title={t("growth.dailyFeedings")} icon={<Icons.Bottle />} color={colors.feeding}>
-            {!isMissing("feedings") && feedingSeries.some((d) => (!isMissing("milkWaste") && d.amount > 0) || d.directCount > 0 || d.solidCount > 0) ? (
+            {!isMissing("feedings") && feedingSeries.some((d) => (!isMissing("milkWaste") && d.amount != null) || d.directCount > 0 || d.solidCount > 0) ? (
               <>
                 <div style={{ height: 200 }}>
                   <ResponsiveContainer width="100%" height="100%">
@@ -397,7 +391,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                       <XAxis dataKey={period === "day" ? "timestamp" : "date"} type={period === "day" ? "number" : "category"} scale={period === "day" ? "time" : "auto"} domain={period === "day" ? dayDomain : undefined} tickFormatter={period === "day" ? formatHour : undefined} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
                       <YAxis yAxisId="volume" hide={!hasFeedingVolume || isMissing("milkWaste")} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} {...displayAxis("volume")} />
                       <YAxis yAxisId="direct" hide={(!directBreastfeedingCount && !solidFeedingCount) || (period === "day" && !hasFeedingVolume)} orientation="right" allowDecimals={false} tick={{ fontSize: 11, fill: "#5A6178" }} axisLine={false} tickLine={false} />
-                      <Tooltip content={<CustomTooltip labelFormatter={period === "day" ? formatHour : undefined} formatValue={formatChartValue} />} />
+                      <Tooltip content={<CustomTooltip showZeroAmount labelFormatter={period === "day" ? formatHour : undefined} formatValue={formatChartValue} />} />
                       <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 11 }} />
                       {hasFeedingVolume && !isMissing("milkWaste") ? (period === "day" ? <Line
                         dataKey="amount"
@@ -418,7 +412,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                         stroke={colors.feeding}
                         strokeWidth={2}
                         fill={`${colors.feeding}30`}
-                        dot={false}
+                        dot={{ r: 2, fill: colors.feeding }}
                         activeDot={{ r: 4, fill: colors.feeding, cursor: "pointer" }}
                         cursor="pointer"
                       />) : null}
@@ -453,7 +447,7 @@ export default function GrowthTab({ weights, heights, monthlyFeedings, monthlySl
                       {period === "day" ? feedingSeries.map((point) => {
                         const dataKey = point.directCount > 0 ? "directCount" : point.solidCount > 0 ? "solidCount" : "amount";
                         const value = point[dataKey];
-                        if (!(value > 0) || (dataKey === "amount" && isMissing("milkWaste"))) return null;
+                        if (value == null || (dataKey === "amount" && isMissing("milkWaste"))) return null;
                         return <ReferenceDot
                           key={`${dataKey}-${point.timestamp}-${point.entry?.id ?? "entry"}`}
                           x={point.timestamp}

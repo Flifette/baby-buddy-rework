@@ -169,6 +169,9 @@ export async function startFixture(test) {
         }
       }
     }
+    if (path === `/api/feedings/${state.feeding.id}/` && incoming.method === "GET") {
+      return reply(response, 200, state.feeding);
+    }
     if (path === `/api/feedings/${state.feeding.id}/` && incoming.method === "PATCH") {
       try {
         const data = await readJson(incoming);
