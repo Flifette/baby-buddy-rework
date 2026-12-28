@@ -1,33 +1,39 @@
 import { useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormSelect, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 import { colors } from "../../utils/colors";
 import { useUnits } from "../../utils/units";
 import { useLanguage } from "../../utils/i18n";
 import { apiErrorTranslationKey } from "../../utils/formValidation";
-import { localDatetimeToApi } from "../../utils/datetime";
-import { isPumpingPeriodValid, parsePumpingNote, pumpingPatchPayload } from "../../utils/pumping";
-import { shiftFeedingEndWithStart } from "../../utils/feedings";
+import { formatLocalDatetimeInput } from "../../utils/datetime";
+import { parsePumpingNote, preparePumpingTiming, pumpingPatchPayload } from "../../utils/pumping";
+import { measurementInputLimits, shiftActivityEndExactly } from "../../utils/activityEditing";
 
-function localDateTime(date) {
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+const AMOUNT_LIMITS = { min: "1", step: "1" };
 
 export default function PumpingForm({ childId, entry, onDone, onClose }) {
   const units = useUnits();
   const { t } = useLanguage();
-  const now = new Date();
-  const parsedNote = parsePumpingNote(entry?.notes);
-  const originalStart = entry?.start ? localDateTime(new Date(entry.start)) : localDateTime(new Date(now - 900000));
-  const originalEnd = entry?.end ? localDateTime(new Date(entry.end)) : localDateTime(now);
+  const operation = entry?.id ? "edit" : "create";
+  const [{ originalStart, originalEnd, parsedNote }] = useState(() => {
+    const now = Date.now();
+    return {
+      originalStart: formatLocalDatetimeInput(new Date(entry?.start ?? now - 900000)),
+      originalEnd: formatLocalDatetimeInput(new Date(entry?.end ?? now)),
+      parsedNote: parsePumpingNote(entry?.notes),
+    };
+  });
   const [amount, setAmount] = useState(entry?.amount != null ? String(entry.amount) : "");
   const [side, setSide] = useState(parsedNote.side);
   const [start, setStart] = useState(originalStart);
   const [end, setEnd] = useState(originalEnd);
+  const [shiftedEnd, setShiftedEnd] = useState(null);
   const [notes, setNotes] = useState(parsedNote.note);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const clearError = () => setFailure(null);
+  const error = failure && t(failure.key ?? apiErrorTranslationKey(failure.error));
 
   const serializedNotes = () => {
     const sideLabel = { left: t("breast.left"), right: t("breast.right"), both: t("breast.both") }[side];
@@ -37,48 +43,45 @@ export default function PumpingForm({ childId, entry, onDone, onClose }) {
   const submit = async (event) => {
     event.preventDefault();
     if (saving) return;
-    setError("");
-    if (!isPumpingPeriodValid(start, end)) {
-      setError(t("form.error.endBeforeStart"));
+    clearError();
+    const draft = {
+      amount, side, start, end, notes, originalStart, originalEnd, shiftedEnd,
+      originalSide: parsedNote.side, originalNotes: parsedNote.note, serializedNotes: serializedNotes(),
+    };
+    const timing = preparePumpingTiming(entry, draft);
+    if (timing.error) {
+      setFailure({ key: timing.error, error: timing.error, fields: [timing.field] });
       return;
     }
     setSaving(true);
     try {
       if (entry?.id) {
-        const data = pumpingPatchPayload(entry, {
-          amount, side, start, end, notes,
-          originalSide: parsedNote.side,
-          originalNotes: parsedNote.note,
-          originalStart,
-          originalEnd,
-          serializedNotes: serializedNotes(),
-        });
+        const data = pumpingPatchPayload(entry, draft, timing);
         if (Object.keys(data).length > 0) await api.updatePumping(entry.id, data);
       } else {
         await api.createPumping({
           child: childId,
           amount: Number(amount),
-          start: localDatetimeToApi(start),
-          end: localDatetimeToApi(end),
-          notes: serializedNotes(),
+          ...timing.dates,
+          notes: draft.serializedNotes,
         });
       }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError });
       setSaving(false);
     }
   };
 
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearError();
     setSaving(true);
     try {
       await api.deletePumping(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation: "delete" });
       setSaving(false);
     }
   };
@@ -93,26 +96,31 @@ export default function PumpingForm({ childId, entry, onDone, onClose }) {
     <Modal title={t(entry ? "form.pumping.edit" : "form.pumping.add")} onClose={onClose} busy={saving}>
       <form onSubmit={submit}>
         <FormField label={`${t("common.quantity")} (${units.volume})`}>
-          <FormInput type="number" min="1" step="1" value={amount} onChange={(event) => { setAmount(event.target.value); setError(""); }} required autoFocus />
+          <FormInput type="number" {...measurementInputLimits(entry, "amount", amount, AMOUNT_LIMITS)} value={amount} onChange={(event) => { setAmount(event.target.value); clearError(); }} required autoFocus />
         </FormField>
         <FormField label={t("form.pumping.breast")}>
-          <FormSelect options={sides} value={side} onChange={(event) => { setSide(event.target.value); setError(""); }} />
+          <FormSelect options={sides} value={side} onChange={(event) => { setSide(event.target.value); clearError(); }} />
         </FormField>
         <FormField label={t("common.start")}>
           <FormInput type="datetime-local" value={start} onChange={(event) => {
             const nextStart = event.target.value;
             setStart(nextStart);
-            if (entry?.id) setEnd(shiftFeedingEndWithStart(originalStart, originalEnd, nextStart));
-            setError("");
+            if (entry?.id) {
+              const shifted = nextStart === originalStart ? null : shiftActivityEndExactly(entry, nextStart, { allowEqual: true });
+              setShiftedEnd(shifted);
+              if (shifted || nextStart === originalStart) setEnd(shifted?.local ?? originalEnd);
+            }
+            clearError();
           }} required />
         </FormField>
         <FormField label={t("common.end")}>
-          <FormInput type="datetime-local" value={end} onChange={(event) => { setEnd(event.target.value); setError(""); }} required />
+          <FormInput type="datetime-local" value={end} onChange={(event) => { setEnd(event.target.value); setShiftedEnd(null); clearError(); }} required />
         </FormField>
         <FormField label={t("common.note")}>
-          <FormInput value={notes} onChange={(event) => { setNotes(event.target.value); setError(""); }} placeholder={t("common.optional")} />
+          <FormInput value={notes} onChange={(event) => { setNotes(event.target.value); clearError(); }} placeholder={t("common.optional")} />
         </FormField>
         <FormError>{error}</FormError>
+        <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="pumping" operation={failure?.operation ?? operation} />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
           <div style={{ flex: 1 }}><FormButton color={colors.pumping} disabled={saving}>{saving ? t("common.saving") : t(entry ? "form.saveChanges" : "form.pumping.save")}</FormButton></div>
           {entry?.id && <DeleteIconButton color={colors.pumping} disabled={saving} onConfirm={remove} />}

@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { Icons } from "../components/Icons";
 import { colors } from "../utils/colors";
-import { formatTime, parseDuration } from "../utils/formatters";
+import { formatTime, localDateKey, parseDuration } from "../utils/formatters";
+import { dataScope } from "../utils/babyDataRefresh";
+import { activityMessageKey } from "../utils/activityAvailability";
 import { useLanguage } from "../utils/i18n";
 
 const FILTERS = [
@@ -26,10 +28,16 @@ const entryEnd = (entry, start) => {
   return duration > 0 ? new Date(start.getTime() + duration) : start;
 };
 
-export default function RoutineTab({ feedings = [], pumping = [], changes = [], sleepEntries = [], tummyTimes = [], period = "week" }) {
+export default function RoutineTab({ feedings = [], pumping = [], changes = [], sleepEntries = [], tummyTimes = [], period = "week", availability = {} }) {
   const { language, locale, t } = useLanguage();
   const hourLabel = (hour) => new Date(2000, 0, 1, hour).toLocaleTimeString(locale, { hour: "numeric" });
   const [filters, setFilters] = useState([]);
+  const sections = { feeding: "feedings", pumping: "pumping", diaper: "changes", sleep: "sleepEntries", tummy: "tummyTimes" };
+  const states = (filters.length ? filters : Object.keys(sections)).map(type => availability[sections[type]]);
+  const pending = states.includes("unavailable") ? "unavailable" : states.includes("loading") ? "loading" : undefined;
+  const { min, next } = dataScope(period, "routine", null);
+  const firstDay = min ? localDateKey(min) : null;
+  const dayAfterLast = next ? localDateKey(next) : null;
   const toggleFilter = (id) => {
     setFilters((current) => {
       return current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
@@ -44,10 +52,17 @@ export default function RoutineTab({ feedings = [], pumping = [], changes = [], 
   ].filter((entry) => entry.at && (!filters.length || filters.includes(entry.routineType))), [feedings, pumping, changes, sleepEntries, tummyTimes, filters]);
 
   const days = useMemo(() => {
-    const keys = [...new Set(entries.flatMap((entry) => { const start = new Date(entry.at); const end = entryEnd(entry, start); return [dateKey(start), dateKey(end)]; }))].sort();
+    const keys = [...new Set(entries.flatMap((entry) => {
+      const start = new Date(entry.at);
+      if (!Number.isFinite(start.getTime())) return [];
+      const end = entryEnd(entry, start);
+      // An interval ending exactly at midnight does not create a new day's row.
+      const endsOn = end > start ? new Date(end.getTime() - 1) : end;
+      return [dateKey(start), dateKey(endsOn)];
+    }))].filter(key => (!firstDay || key >= firstDay) && (!dayAfterLast || key < dayAfterLast)).sort();
     if (keys.length) return keys;
     return [dateKey(new Date())];
-  }, [entries]);
+  }, [entries, firstDay, dayAfterLast]);
 
   const byCell = useMemo(() => {
     const map = new Map();
@@ -73,10 +88,10 @@ export default function RoutineTab({ feedings = [], pumping = [], changes = [], 
         const hour = slot.getHours();
         if (!daySet.has(day)) continue;
         const slotEnd = new Date(slot.getTime() + 60 * 60 * 1000);
-        if (start < slotEnd && end >= slot) {
+        if (start < slotEnd && end > slot) {
           const key = `${day}-${hour}`;
           if (!map.has(key)) map.set(key, []);
-          map.get(key).push(entry);
+          if (!map.get(key).includes(entry)) map.get(key).push(entry);
         }
       }
     });
@@ -94,7 +109,7 @@ export default function RoutineTab({ feedings = [], pumping = [], changes = [], 
       </div>
       <div className="routine-filters" role="group" aria-label={t("routine.filter")}>
         {FILTERS.map(([id, color]) => (
-          <button key={id} className={`routine-filter${filters.includes(id) ? " routine-filter-active" : ""}`} style={filters.includes(id) && color ? { "--routine-accent": color } : undefined} onClick={() => toggleFilter(id)}>
+          <button key={id} type="button" aria-pressed={filters.includes(id)} className={`routine-filter${filters.includes(id) ? " routine-filter-active" : ""}`} style={filters.includes(id) && color ? { "--routine-accent": color } : undefined} onClick={() => toggleFilter(id)}>
             {id === "feeding" ? <Icons.Bottle /> : id === "pumping" ? <Icons.Pump /> : id === "diaper" ? <Icons.Droplet /> : id === "tummy" ? <Icons.BabyCrawl /> : <Icons.Moon />}
             {t(`activity.${id}`)}
           </button>
@@ -129,7 +144,7 @@ export default function RoutineTab({ feedings = [], pumping = [], changes = [], 
           ))}
         </div>
       </div>
-      {!entries.length && <div className="routine-empty">{t("routine.noActivity")}</div>}
+      {(!byCell.size || pending) && <div className="routine-empty" role="status">{t(activityMessageKey(pending, "routine.noActivity"))}</div>}
     </div>
   );
 }

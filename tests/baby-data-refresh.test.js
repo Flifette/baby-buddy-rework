@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "../baby-buddy-dashboard/frontend/src/api.js";
 import {
-  createRefreshLoop, createSectionReads, dataScope, readAllPages, refreshSections,
+  createRefreshLoop, createSectionReads, createTimerSync, dataScope, fixChildPicture, readAllPages, refreshSections,
 } from "../baby-buddy-dashboard/frontend/src/utils/babyDataRefresh.js";
 
 function deferred() {
@@ -10,6 +10,64 @@ function deferred() {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test("les photos Baby Buddy passent par le proxy local ou utilisent l’avatar par défaut", () => {
+  for (const picture of ["/media/child.png", "https://example.invalid/media/child.png?version=1#test"]) {
+    assert.deepEqual(fixChildPicture({ id: 2, picture }), { id: 2, picture: "./api/media/media/child.png" });
+  }
+  for (const picture of [null, "", "wrong", "https://[invalid", "/media/../other", "//example.invalid/media/child.png", "data:image/png,invalid"]) {
+    assert.equal(fixChildPicture({ picture }).picture, null);
+  }
+});
+
+test("seules les lectures démarrées après l’écriture peuvent remplacer un minuteur confirmé", () => {
+  let timers = [];
+  const sync = createTimerSync(next => { timers = typeof next === "function" ? next(timers) : next; });
+  const created = { id: 12, child: 1, start: "2026-01-01T10:00:00Z" };
+  const edited = { ...created, start: "2026-01-01T09:00:00Z" };
+
+  const beforeCreation = sync.beginRead();
+  sync.confirm(created.id, created);
+  beforeCreation([]);
+  assert.deepEqual(timers, [created]);
+  // Another device already stopped the timer before our first read-back.
+  sync.beginRead()([]);
+  assert.deepEqual(timers, []);
+
+  sync.beginRead()([created]);
+  const beforeEdit = sync.beginRead();
+  sync.confirm(created.id, edited);
+  beforeEdit([created]);
+  assert.deepEqual(timers, [edited]);
+  sync.beginRead()([created]);
+  assert.deepEqual(timers, [created], "une modification distante fait autorité");
+
+  const beforeStop = sync.beginRead();
+  sync.confirm(String(created.id), null);
+  beforeStop([created]);
+  assert.deepEqual(timers, []);
+});
+
+test("une lecture en échec ne vaut pas une liste de minuteurs vide", async () => {
+  const shared = { id: 1, child: null };
+  const sibling = { id: 2, child: 2 };
+  let timers = [shared];
+  const sync = createTimerSync(next => { timers = typeof next === "function" ? next(timers) : next; });
+  const read = async (getTimers) => {
+    const { reads } = createSectionReads({ getTimers }, 1, "week", "overview");
+    const apply = sync.beginRead();
+    await refreshSections(reads.filter(r => r.key === "timers"), new AbortController().signal, (_, { data }) => {
+      if (data) apply(data.timers);
+    });
+  };
+  await read(async () => { throw new Error("offline"); });
+  assert.deepEqual(timers, [shared]);
+  await read(async () => [shared, sibling]);
+  sync.confirm(shared.id, null);
+  assert.deepEqual(timers, [sibling]);
+  await read(async () => []);
+  assert.deepEqual(timers, []);
+});
 
 test("le rafraîchissement ne se chevauche pas et regroupe les demandes après une écriture", async () => {
   const first = deferred();
@@ -116,7 +174,7 @@ test("Total réutilise les relevés complets pour le stock et les autres périod
   assert.ok(week.reads.some(section => section.key === "stock"));
 });
 
-test("Aperçu et Croissance gardent les restes liés hors période pour les repas sans les afficher comme mouvements", async () => {
+test("Aperçu, Croissance et Journée gardent les restes liés hors période sans les afficher comme mouvements", async () => {
   const now = new Date(2026, 11, 5, 23, 58);
   const today = { id: 1, child: 7, time: now.toISOString(), amount: 5 };
   const nextDay = {
@@ -131,10 +189,9 @@ test("Aperçu et Croissance gardent les restes liés hors période pour les repa
   };
   const wasteSection = (tab) => createSectionReads(mock, 7, "day", tab, "2026-12-05", now).reads
     .find((section) => section.key === "milkWaste");
-  for (const tab of ["overview", "growth"]) {
+  for (const tab of ["overview", "growth", "day"]) {
     assert.deepEqual(await wasteSection(tab).read(), { milkWaste: [today], milkWasteHistory: [today, nextDay] });
   }
-  assert.deepEqual(await wasteSection("day").read(), { milkWaste: [today] });
   assert.deepEqual(readsSeen, Array(3).fill({ child: 7, limit: 500, offset: 0 }));
 });
 
@@ -168,4 +225,26 @@ test("une lecture abandonnée remonte une annulation et une écriture incertaine
 test("une réponse 408 générique ne confirme pas l'échec d'une écriture", async (context) => {
   context.mock.method(globalThis, "fetch", async () => new Response("Request timeout", { status: 408 }));
   await assert.rejects(api.createSleep({ child: 1 }), { status: 408, code: "request_unconfirmed_write", uncertain: true });
+});
+
+test("les refus de Baby Buddy, du dashboard et de Home Assistant restent distincts sans rejouer le repas", async (context) => {
+  const savedLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  context.after(() => {
+    if (savedLocation) Object.defineProperty(globalThis, "location", savedLocation);
+    else delete globalThis.location;
+  });
+  let response;
+  const fetchMock = context.mock.method(globalThis, "fetch", async () => response);
+  for (const [pathname, status, upstream, code] of [
+    ["/", 401, false, "dashboard_access"],
+    ["/api/hassio_ingress/test/", 401, false, "ingress_session"],
+    ["/api/hassio_ingress/test/", 403, false, "ingress_forbidden"],
+    ["/api/hassio_ingress/test/", 401, true, "baby_buddy_authorization"],
+    ["/api/hassio_ingress/test/", 403, true, "baby_buddy_authorization"],
+  ]) {
+    Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname } });
+    response = new Response(upstream ? '{"detail":{"code":"baby_buddy_authorization"}}' : 'PRIVATE_BODY', { status });
+    await assert.rejects(api.createFeeding({ amount: 160 }), { status, code, uncertain: false, detail: undefined });
+  }
+  assert.equal(fetchMock.mock.callCount(), 5);
 });

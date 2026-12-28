@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useBabyData } from "./hooks/useBabyData";
 import { useTimers } from "./hooks/useTimers";
 import { UnitContext } from "./utils/units";
@@ -6,7 +6,8 @@ import { DisplayUnitsContext, useDisplayUnitSettings } from "./utils/displayUnit
 import { PERIODS, PeriodContext } from "./utils/period";
 import { Icons } from "./components/Icons";
 import { colors } from "./utils/colors";
-import { getAge, formatElapsed } from "./utils/formatters";
+import { getAge, formatElapsed, localDateFromKey, localDateKey } from "./utils/formatters";
+import { currentDayKey, subscribeToLocalDay } from "./utils/localDayClock";
 import OverviewTab from "./tabs/OverviewTab";
 import DayTab from "./tabs/DayTab";
 import GrowthTab from "./tabs/GrowthTab";
@@ -23,11 +24,12 @@ import HeightForm from "./components/forms/HeightForm";
 import PumpingForm from "./components/forms/PumpingForm";
 import MilkWasteForm from "./components/forms/MilkWasteForm";
 import TimerButton from "./components/TimerButton";
-import Modal from "./components/Modal";
+import Modal, { FormError } from "./components/Modal";
+import FormDiagnostics from "./components/FormDiagnostics";
 import DashboardSettings from "./components/DashboardSettings";
 import { useLanguage } from "./utils/i18n";
 import { timerTypeFromName } from "./utils/timerAppearance";
-import { localDatetimeToApi } from "./utils/datetime";
+import { resolveActivityDatetime } from "./utils/activityEditing";
 import "./styles.css";
 
 const TABS = [
@@ -101,9 +103,15 @@ export default function App() {
   const { t } = useLanguage();
   const [period, setPeriod] = useState("week");
   const [activeTab, setActiveTab] = useState("overview");
-  const [day, setDay] = useState(() => new Date());
+  const todayKey = useSyncExternalStore(subscribeToLocalDay, currentDayKey);
+  const [pinnedDay, setPinnedDay] = useState(null);
+  const day = localDateFromKey(pinnedDay ?? todayKey);
+  const setDay = (date) => {
+    const key = localDateKey(date);
+    setPinnedDay(key === currentDayKey() ? null : key);
+  };
   const data = useBabyData(period, { activeTab, day });
-  const timer = useTimers(data.timers, data.child?.id, data.refetch);
+  const timer = useTimers(data.timers, data.child?.id, data.refetch, data.confirmTimer);
   const [modal, setModal] = useState(null);
   const [showActions, setShowActions] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState("tracking");
@@ -134,6 +142,12 @@ export default function App() {
   );
 }
 
+function ChildAvatar({ picture, name }) {
+  const [unavailable, setUnavailable] = useState(false);
+  if (!picture || unavailable) return <Icons.Baby />;
+  return <img src={picture} alt={name} className="avatar-img" onError={() => setUnavailable(true)} />;
+}
+
 function TimerElapsed({ start, label, onEdit, disabled }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -150,20 +164,40 @@ function TimerElapsed({ start, label, onEdit, disabled }) {
 function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, setPeriod, day, setDay, modal, setModal, showActions, setShowActions, expandedGroup, setExpandedGroup, showTimerPicker, setShowTimerPicker, editingTimerId, setEditingTimerId, tileVisibility, setTileVisibility, showTileSettings, setShowTileSettings }) {
   const { language, locale, setLanguage, t } = useLanguage();
   const displayUnits = useDisplayUnitSettings();
+  const [timerDraft, setTimerDraft] = useState(null);
+  const [timerDraftError, setTimerDraftError] = useState(null);
+  const [discardTimerId, setDiscardTimerId] = useState(null);
   const data = { ...rawData };
   ["children", "feedings", "weeklyFeedings", "sleepEntries", "weeklySleep", "changes", "tummyTimes", "weeklyTummyTimes", "temperatures", "weights", "heights", "monthlyFeedings", "monthlySleep", "pumping", "stockFeedings", "stockPumping", "milkWaste", "notes"].forEach((key) => {
     if (!Array.isArray(data[key])) data[key] = [];
   });
   const children = Array.isArray(data.children) ? data.children : [];
   const activeTimers = Array.isArray(timer.activeTimers) ? timer.activeTimers : [];
+  const timerToDiscard = activeTimers.find(entry => entry.id === discardTimerId);
+  const currentTimer = activeTimers.find(entry => entry.id === modal?.timerId);
+  let timerError = null;
+  if (modal?.timerId != null && data.timersReady) {
+    if (!currentTimer) timerError = "form.error.timerStopped";
+    else if (currentTimer.start.getTime() !== modal.timerStart.getTime()) timerError = "form.error.timerStartChanged";
+  }
   const closeModal = () => setModal((current) => current === modal ? null : current);
+  const timerProps = {
+    timerId: modal?.timerId,
+    timerError,
+    onTimerStopped: () => {
+      timer.confirmTimerSaved(modal.timerId);
+      data.refetch();
+    },
+  };
   const handleFormDone = () => {
     if (modal?.timerId != null) timer.confirmTimerSaved(modal.timerId);
     closeModal();
     data.refetch();
   };
   const formChildId = modal?.childId ?? data.child?.id;
-  const syncError = data.error
+  const syncError = data.error?.code === "ingress_session" ? t("form.error.ingressSession")
+    : data.error?.code === "ingress_forbidden" ? t("form.error.ingressForbidden")
+    : data.error
     ? t(data.lastSync ? "common.syncStale" : "common.connectionError")
     : data.failedSections?.length ? t("common.syncPartial") : null;
   return (
@@ -174,11 +208,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       <header className="app-header fade-in">
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div className="avatar">
-            {data.child?.picture ? (
-              <img src={data.child.picture} alt={data.child.first_name} className="avatar-img" />
-            ) : (
-              <Icons.Baby />
-            )}
+            <ChildAvatar key={data.child?.picture} picture={data.child?.picture} name={data.child?.first_name} />
           </div>
           <div>
             <div className="baby-name-row">
@@ -229,11 +259,19 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
         </div>
       )}
       {timer.errorKey && <div className="sync-notice sync-error" role="alert">{t(timer.errorKey)}</div>}
+      {timerDraftError && activeTimers.some(entry => entry.id === timerDraftError.id) && (
+        <div className="sync-notice sync-error">
+          <FormError>{t(timerDraftError.error)}</FormError>
+          <FormDiagnostics error={timerDraftError.error} fields={[timerDraftError.field]} activity="timer" operation="edit" />
+        </div>
+      )}
 
       {/* Active Timer Bars */}
       {activeTimers.map((timerEntry) => {
         const timerType = timerTypeFromName(timerEntry.name);
         const timerColor = colors[timerType] || colors.feeding;
+        const timerOriginal = timerDraft?.id === timerEntry.id
+          ? timerDraft : { start: timerEntry.start, input: toLocalDatetime(timerEntry.start) };
         return (
         <div
           key={timerEntry.id}
@@ -258,13 +296,19 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
               <input
                 type="datetime-local"
                 className="timer-edit-input"
-                defaultValue={toLocalDatetime(timerEntry.start)}
+                aria-label={t("common.editStart")}
+                defaultValue={timerOriginal.input}
                 autoFocus
                 onBlur={(e) => {
                   const value = e.currentTarget.value;
-                  if (e.currentTarget.dataset.cancelEdit !== "true" && value && value !== toLocalDatetime(timerEntry.start)) {
-                    timer.editTimer(timerEntry, localDatetimeToApi(value));
+                  if (e.currentTarget.dataset.cancelEdit !== "true" && value !== timerOriginal.input) {
+                    const result = resolveActivityDatetime(value, "start");
+                    if (timerEntry.start.getTime() !== timerOriginal.start.getTime()) {
+                      setTimerDraftError({ id: timerEntry.id, error: "form.error.timerChanged", field: "start" });
+                    } else if (result.error) setTimerDraftError({ id: timerEntry.id, ...result });
+                    else void timer.editTimer(timerEntry, result.value);
                   }
+                  setTimerDraft(null);
                   setEditingTimerId(null);
                 }}
                 onKeyDown={(e) => {
@@ -276,7 +320,11 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
                 }}
               />
             ) : (
-              <TimerElapsed start={timerEntry.start} label={t("common.editStart")} disabled={timer.busy} onEdit={() => setEditingTimerId(timerEntry.id)} />
+              <TimerElapsed start={timerEntry.start} label={t("common.editStart")} disabled={timer.busy} onEdit={() => {
+                setTimerDraftError(null);
+                setTimerDraft({ id: timerEntry.id, start: timerEntry.start, input: toLocalDatetime(timerEntry.start) });
+                setEditingTimerId(timerEntry.id);
+              }} />
             )}
             <button
               className="timer-save-btn"
@@ -291,13 +339,23 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
               className="timer-discard-btn"
               disabled={timer.busy}
               aria-label={t("timer.discard")}
-              onClick={() => timer.discardTimer(timerEntry.id)}
+              onClick={() => setDiscardTimerId(timerEntry.id)}
             >
               <Icons.X />
             </button>
           </div>
         </div>
       );})}
+      {timerToDiscard && (
+        <Modal title={t("timer.discard")} onClose={() => setDiscardTimerId(null)} busy={timer.busy}>
+          <p>{t("timer.discardConfirm")}</p>
+          <div className="modal-actions">
+            <button type="button" className="toggle-btn" onClick={() => setDiscardTimerId(null)}>{t("common.cancel")}</button>
+            <button type="button" className="toggle-btn" disabled={timer.busy}
+              onClick={() => { setDiscardTimerId(null); void timer.discardTimer(timerToDiscard.id); }}>{t("timer.discard")}</button>
+          </div>
+        </Modal>
+      )}
 
       {/* Global period selector (independent from the day timeline) */}
       {activeTab !== "day" && <div className="period-selector fade-in" role="group" aria-label={t("period.label")}>
@@ -310,6 +368,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
           <button
             key={tab.id}
             className={`tab-btn ${activeTab === tab.id ? "tab-active" : ""}`}
+            aria-current={activeTab === tab.id ? "page" : undefined}
             onClick={() => setActiveTab(tab.id)}
           >
             {tab.icon}
@@ -322,6 +381,9 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       <main className="tab-content">
         {activeTab === "overview" && (
           <OverviewTab
+            availability={data.availability}
+            stockState={data.stockState}
+            stockUpdatedAt={data.stockUpdatedAt}
             feedings={data.feedings}
             weeklyFeedings={data.weeklyFeedings}
             sleepEntries={data.sleepEntries}
@@ -340,10 +402,13 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
           />
         )}
         {activeTab === "day" && (
-          <DayTab day={day} onDayChange={setDay} loading={data.viewLoading} feedings={data.feedings} pumping={data.pumping} milkWaste={data.milkWaste} changes={data.changes} sleepEntries={data.sleepEntries} tummyTimes={data.tummyTimes} temperatures={data.temperatures} weights={data.weights} heights={data.heights} notes={data.notes} onEditEntry={(type, entry) => setModal({ type, entry, childId: data.child?.id })} />
+          <DayTab day={day} onDayChange={setDay} loading={data.viewLoading} unavailable={Object.values(data.availability).includes("unavailable")} feedings={data.feedings} pumping={data.pumping} milkWaste={data.milkWaste} milkWasteHistory={data.milkWasteHistory} stockFeedings={data.stockFeedings} changes={data.changes} sleepEntries={data.sleepEntries} tummyTimes={data.tummyTimes} temperatures={data.temperatures} weights={data.weights} heights={data.heights} notes={data.notes} onEditEntry={(type, entry) => setModal({ type, entry, childId: data.child?.id })} />
         )}
         {activeTab === "growth" && (
           <GrowthTab
+            availability={data.availability}
+            stockState={data.stockState}
+            stockUpdatedAt={data.stockUpdatedAt}
             weights={data.weights}
             heights={data.heights}
             monthlyFeedings={data.monthlyFeedings}
@@ -363,6 +428,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
         )}
         {activeTab === "routine" && (
           <RoutineTab
+            availability={data.availability}
             feedings={data.feedings}
             pumping={data.pumping}
             changes={data.changes}
@@ -373,6 +439,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
         )}
         {activeTab === "notes" && (
           <NotesTab
+            state={data.availability.notes}
             notes={data.notes}
             period={period}
             onEditEntry={(type, entry) => setModal({ type, entry })}
@@ -466,6 +533,9 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
         />
         <button
           className="fab-btn"
+          type="button"
+          aria-label={t("common.addActivity")}
+          aria-expanded={showActions}
           style={{ background: showActions ? "var(--text-muted)" : colors.feeding }}
           onClick={() => { setShowActions(!showActions); setShowTimerPicker(false); setExpandedGroup("tracking"); }}
         >
@@ -479,7 +549,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "feeding" && (
         <FeedingForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           entry={modal.entry}
           onDone={handleFormDone}
           onClose={closeModal}
@@ -488,7 +558,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "sleep" && (
         <SleepForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           timerStart={modal.timerStart}
           entry={modal.entry}
           sleepEntries={data.sleepEntries}
@@ -515,7 +585,7 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
       {modal?.type === "tummy" && (
         <TummyTimeForm
           childId={formChildId}
-          timerId={modal.timerId}
+          {...timerProps}
           entry={modal.entry}
           onDone={handleFormDone}
           onClose={closeModal}

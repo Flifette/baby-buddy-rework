@@ -1,6 +1,7 @@
 import Modal from "./Modal";
 import TimelineItem from "./TimelineItem";
 import DiaperBadge from "./DiaperBadge";
+import EntryAction from "./EntryAction";
 import { Icons } from "./Icons";
 import { colors } from "../utils/colors";
 import {
@@ -61,9 +62,8 @@ case "tummy": return <Icons.BabyCrawl />;
       return (
         <div style={{ display: "flex", flexDirection: "column" }}>
           {timeline.map((f, i, arr) => (
-            <div
+            <EntryAction
               key={i}
-              className="entry-clickable"
               onClick={() => {
                 onEditEntry?.("feeding", f.entry);
                 onClose();
@@ -76,7 +76,7 @@ case "tummy": return <Icons.BabyCrawl />;
                 color={colors.feeding}
                 isLast={i === arr.length - 1}
               />
-            </div>
+            </EntryAction>
           ))}
         </div>
       );
@@ -87,9 +87,8 @@ case "tummy": return <Icons.BabyCrawl />;
       return (
         <div style={{ display: "flex", flexDirection: "column" }}>
           {blocks.map((s, i, arr) => (
-            <div
+            <EntryAction
               key={i}
-              className="entry-clickable"
               onClick={() => {
                 onEditEntry?.("sleep", s.entry);
                 onClose();
@@ -102,7 +101,7 @@ case "tummy": return <Icons.BabyCrawl />;
                 color={colors.sleep}
                 isLast={i === arr.length - 1}
               />
-            </div>
+            </EntryAction>
           ))}
         </div>
       );
@@ -112,9 +111,8 @@ case "tummy": return <Icons.BabyCrawl />;
       return (
         <div style={{ display: "flex", flexDirection: "column" }}>
           {data.map((entry, i, arr) => (
-            <div
+            <EntryAction
               key={i}
-              className="entry-clickable"
               onClick={() => {
                 onEditEntry?.("tummy", entry);
                 onClose();
@@ -127,7 +125,7 @@ case "tummy": return <Icons.BabyCrawl />;
                 color={colors.tummy}
                 isLast={i === arr.length - 1}
               />
-            </div>
+            </EntryAction>
           ))}
         </div>
       );

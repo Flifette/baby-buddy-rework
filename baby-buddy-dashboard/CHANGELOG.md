@@ -1,5 +1,61 @@
 # Changelog
 
+# 1.7.5
+
+## Français
+
+- Si la session Home Assistant expire, le formulaire de repas garde la saisie et permet de vérifier la connexion sans renvoyer le repas. Le message distingue ce cas d’un refus de Baby Buddy.
+- La vue Journée passe au jour suivant à minuit ou au réveil de la tablette. Si vous consultez une autre date, elle reste sélectionnée.
+- Dans Croissance, un biberon entièrement refusé compte pour 0 mL dans le graphique et la moyenne. Une tétée sans quantité reste distincte.
+- Le formulaire signale quand le total du lait non bu dépasse la quantité du biberon. Les saisies existantes sont conservées.
+- L’âge affiché tient compte de la longueur réelle des mois et des changements d’heure.
+- Mise à jour de la dépendance de compilation `semver` vers la version 6.3.2.
+
+## English
+
+- If your Home Assistant session expires, the feeding form keeps your draft and lets you check the connection without resubmitting. The message distinguishes this from Baby Buddy denying access.
+- The Day view rolls over at midnight or when the tablet wakes up. If you’re looking at a different date, it stays selected.
+- In Growth, a fully refused bottle counts as 0 mL in the chart and the average. Nursing sessions without a measured amount remain separate.
+- The form warns you when the total uneaten milk exceeds the amount in the bottle. Existing entries are kept.
+- The displayed age now accounts for the actual length of each month and daylight saving changes.
+- Updated the `semver` build dependency to 6.3.2.
+
+# 1.7.4
+
+## Français
+
+- Une actualisation ne bloque plus la modification de l’heure de début d’un minuteur resté inchangé.
+- Quand un autre appareil arrête le minuteur, il disparaît de la liste à la prochaine synchronisation. Si le formulaire est ouvert, il garde la saisie et explique pourquoi l’enregistrement est bloqué.
+- Renvoyer la même saisie de lait non bu ne crée plus de doublon. Les données existantes restent inchangées.
+- Si la photo est inaccessible, le tableau de bord affiche l’icône du profil.
+
+## English
+
+- Refreshing no longer blocks edits to a timer’s start time when it hasn’t changed.
+- When another device stops a timer, it disappears from the list on the next sync. An open form keeps your draft and explains why you can no longer save it.
+- Resending the same uneaten milk entry no longer creates a duplicate. Existing records are unchanged.
+- If a photo is unavailable, the dashboard shows the profile icon instead.
+
+# 1.7.3
+
+## Français
+
+- Modifier une note, une mesure ou une quantité ne réécrit plus les autres champs. Les horaires non modifiés gardent leurs secondes, et les notes facultatives peuvent être effacées.
+- Deux appareils peuvent corriger des champs différents d’une occurrence de lait non bu sans se réécrire mutuellement. Un stock non chargé s’affiche comme indisponible plutôt qu’à zéro.
+- Les sommeils à cheval sur minuit sont répartis entre les jours concernés. Les dates de poids et de taille ne reculent plus d’un jour selon le fuseau. La journée distingue le lait proposé du lait bu, et les solides ne gonflent plus les totaux de lait.
+- Les détails techniques des formulaires sont copiables et incluent la version du dashboard, sans reprendre les notes, les identifiants ni les horaires exacts.
+- Les graphiques tiennent sur un écran de 320 px. Les occurrences éditables et les dialogues se pilotent au clavier ; l’abandon d’un minuteur demande une confirmation.
+- Le guide Home Assistant corrige l’authentification du capteur et garde les informations du minuteur jusqu’à vérification de l’enregistrement.
+
+## English
+
+- Editing a note, measurement or amount no longer rewrites unrelated fields. Unchanged times retain their seconds, and optional notes can be cleared.
+- Editing separate fields of the same uneaten-milk entry from two devices no longer overwrites the other change. Stock that has not loaded is shown as unavailable, not zero.
+- Sleep that crosses midnight is split between calendar days. Weight and height dates no longer slip back a day in some time zones. Day view distinguishes offered milk from consumed milk, and solid meals no longer inflate milk totals.
+- Copyable form diagnostics include the dashboard version without sharing notes, identifiers or exact times.
+- Charts fit 320 px screens. Editable entries and dialogs support keyboard use; discarding a timer requires confirmation.
+- The Home Assistant guide fixes sensor authentication and keeps the timer details until its entry has been verified.
+
 # 1.7.2
 
 ## Français

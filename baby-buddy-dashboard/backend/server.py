@@ -6,11 +6,14 @@ import binascii
 import hmac
 import html
 import logging
+import math
+import re
 import uuid
-from contextlib import asynccontextmanager
-from datetime import datetime
+from contextlib import asynccontextmanager, nullcontext
+from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
+from weakref import WeakValueDictionary
 
 from anyio import CancelScope
 from fastapi import FastAPI, Request, Response, HTTPException
@@ -58,6 +61,7 @@ if not BABY_BUDDY_URL:
 STATIC_DIR = Path(__file__).parent.parent / "static"
 MILK_WASTE_FILE = Path(os.environ.get("MILK_WASTE_FILE", "/data/milk-waste.json"))
 milk_waste_lock = asyncio.Lock()
+bottle_locks = WeakValueDictionary()
 
 logger = logging.getLogger("uvicorn.error.baby_buddy")
 UPSTREAM_DEADLINE_SECONDS = 20
@@ -196,22 +200,44 @@ def write_milk_waste_entries(entries: list[dict]) -> None:
         raise HTTPException(500, "Unable to save milk waste data") from exc
 
 
+MILK_WASTE_EDITABLE_FIELDS = frozenset({"child", "amount", "time", "note", "feeding_id"})
+
+
+def parse_milk_waste_instant(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.strip())
+    # Older records may have no offset. Use UTC for server-side ordering and
+    # filtering only; preserve the stored value and the dashboard's legacy display.
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
 def validate_milk_waste(payload: dict, existing_id: str | None = None) -> dict:
     try:
-        child = int(payload.get("child"))
-        amount = float(payload.get("amount"))
-        time = str(payload.get("time", "")).strip()
-        datetime.fromisoformat(time.replace("Z", "+00:00"))
-    except (TypeError, ValueError) as exc:
+        raw_child = payload.get("child")
+        raw_amount = payload.get("amount")
+        time = payload.get("time")
+        if (
+            type(raw_child) not in (int, str)
+            or type(raw_amount) not in (int, float, str)
+            or not isinstance(time, str)
+        ):
+            raise ValueError
+        child = int(raw_child)
+        amount = float(raw_amount)
+        time = time.strip()
+        parse_milk_waste_instant(time)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise HTTPException(422, "Invalid milk waste occurrence") from exc
-    if child <= 0 or amount <= 0 or amount > 5000:
+    if child <= 0 or not math.isfinite(amount) or not 0 < amount <= 5000 or round(amount, 1) <= 0:
+        raise HTTPException(422, "Invalid milk waste occurrence")
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
         raise HTTPException(422, "Invalid milk waste occurrence")
     entry = {
         "id": existing_id or str(uuid.uuid4()),
         "child": child,
         "amount": round(amount, 1),
         "time": time,
-        "note": str(payload.get("note", "")).strip()[:500],
+        "note": (note or "").strip()[:500],
     }
     if "feeding_id" in payload:
         feeding_id = payload["feeding_id"]
@@ -225,44 +251,183 @@ def validate_milk_waste(payload: dict, existing_id: str | None = None) -> dict:
 
 @app.get("/api/milk-waste")
 async def get_milk_waste(child: int | None = None, start_min: str | None = None, start_max: str | None = None):
+    try:
+        first = parse_milk_waste_instant(start_min) if start_min is not None else None
+        last = parse_milk_waste_instant(start_max) if start_max is not None else None
+        if first is not None and last is not None and first > last:
+            raise ValueError
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, "Invalid milk waste date range") from exc
+
     entries = read_milk_waste_entries()
-    if child is not None:
-        entries = [entry for entry in entries if entry.get("child") == child]
-    if start_min:
-        entries = [entry for entry in entries if str(entry.get("time", "")) >= start_min]
-    if start_max:
-        entries = [entry for entry in entries if str(entry.get("time", "")) <= start_max]
-    return sorted(entries, key=lambda entry: entry.get("time", ""), reverse=True)
+    dated_entries = []
+    undated_entries = []
+    for entry in entries:
+        if child is not None and entry.get("child") != child:
+            continue
+        time = entry.get("time")
+        try:
+            instant = parse_milk_waste_instant(time) if isinstance(time, str) else None
+        except (ValueError, OverflowError):
+            instant = None
+        if instant is None:
+            # Keep older malformed records available to unfiltered callers.
+            if first is None and last is None:
+                undated_entries.append(entry)
+        elif (first is None or instant >= first) and (last is None or instant <= last):
+            dated_entries.append((instant, entry))
+    dated_entries.sort(key=lambda item: item[0], reverse=True)
+    return [entry for _, entry in dated_entries] + undated_entries
+
+
+def milk_waste_signature(entry: dict) -> tuple | None:
+    # Compare exact instants, without guessing an offset for legacy local times.
+    # An omitted link enables legacy matching; null explicitly disables it.
+    try:
+        instant = datetime.fromisoformat(entry["time"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return (
+        entry.get("child"), instant, entry.get("amount"), entry.get("note", ""),
+        "feeding_id" in entry, entry.get("feeding_id"),
+    )
+
+
+def bottle_lock(feeding_id):
+    # Serialize changes to one bottle only. Never hold the file lock during I/O
+    # with Baby Buddy. Idle locks disappear when the last waiter releases them.
+    if feeding_id is None:
+        return nullcontext()
+    return bottle_locks.setdefault(feeding_id, asyncio.Lock())
+
+
+def milk_volume(value):
+    # Older files may store numeric strings. Never rewrite their raw fields.
+    try:
+        amount = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    return amount if math.isfinite(amount) and amount > 0 else 0
+
+
+def linked_total(entries, feeding_id, *, child=None, exclude=None):
+    # Only explicit links count. Older date-based allocations are best-effort.
+    volumes = []
+    for item in entries:
+        if item is exclude or type(item.get("feeding_id")) is not int or item["feeding_id"] != feeding_id:
+            continue
+        if child is not None and str(item.get("child")) != str(child):
+            continue
+        volumes.append(milk_volume(item.get("amount")))
+    return round(math.fsum(volumes), 1)
+
+
+async def read_milk_bottle(feeding_id):
+    response, _, bottle = await fetch_baby_buddy_api("GET", f"feedings/{feeding_id}/")
+    if not response.is_success or not isinstance(bottle, dict):
+        raise HTTPException(409, {"code": "milk_waste_bottle_unavailable"})
+    return bottle
+
+
+def validate_bottle_capacity(entries, entry, bottle, previous=None):
+    child = bottle.get("child")
+    if isinstance(child, dict):
+        child = child.get("id")
+    capacity = milk_volume(bottle.get("amount"))
+    if (
+        bottle.get("id") != entry["feeding_id"] or str(child) != str(entry["child"])
+        or bottle.get("method") != "bottle" or bottle.get("type") != "breast milk"
+        or capacity <= 0
+    ):
+        raise HTTPException(409, {"code": "milk_waste_bottle_unavailable"})
+    total = linked_total(entries, entry["feeding_id"], child=entry["child"], exclude=previous)
+    if round(total + float(entry["amount"]), 1) > capacity:
+        raise HTTPException(422, {"code": "milk_waste_over_capacity"})
+
+
+def milk_waste_replay(entries, entry, signature, has_request_id):
+    if has_request_id:
+        previous = next((item for item in entries if item.get("id") == entry["id"]), None)
+        if previous is not None and milk_waste_signature(previous) != signature:
+            # Do not undo a later edit or silently discard a changed draft.
+            raise HTTPException(409, "Milk waste request already saved with different values")
+    return next((item for item in entries if milk_waste_signature(item) == signature), None)
 
 
 @app.post("/api/milk-waste", status_code=201)
-async def create_milk_waste(request: Request):
-    entry = validate_milk_waste(await read_json_object(request))
-    async with milk_waste_lock:
-        entries = read_milk_waste_entries()
-        if len(entries) >= MAX_MILK_WASTE_ENTRIES:
-            raise HTTPException(507, "Milk waste occurrence limit exceeded")
-        entries.append(entry)
-        write_milk_waste_entries(entries)
+async def create_milk_waste(request: Request, response: Response):
+    payload = await read_json_object(request)
+    entry = validate_milk_waste(payload)
+    if "request_id" in payload:
+        request_id = payload["request_id"]
+        if not isinstance(request_id, str) or len(request_id) != 32 or any(
+            c not in "0123456789abcdef" for c in request_id
+        ):
+            raise HTTPException(422, "Invalid milk waste request ID")
+        # A stable ID survives edits and restarts without a second store.
+        entry["id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:baby-buddy-rework:milk-waste:{request_id}"))
+    signature = milk_waste_signature(entry)
+    feeding_id = entry.get("feeding_id")
+    async with bottle_lock(feeding_id):
+        if feeding_id is not None:
+            # An acknowledged retry still works if the bottle is now full or offline.
+            replay = milk_waste_replay(read_milk_waste_entries(), entry, signature, "request_id" in payload)
+            if replay is not None:
+                response.status_code = 200
+                return replay
+            bottle = await read_milk_bottle(feeding_id)
+        async with milk_waste_lock:
+            entries = read_milk_waste_entries()
+            replay = milk_waste_replay(entries, entry, signature, "request_id" in payload)
+            if replay is not None:
+                response.status_code = 200
+                return replay
+            if len(entries) >= MAX_MILK_WASTE_ENTRIES:
+                raise HTTPException(507, "Milk waste occurrence limit exceeded")
+            if feeding_id is not None:
+                validate_bottle_capacity(entries, entry, bottle)
+            entries.append(entry)
+            write_milk_waste_entries(entries)
     return entry
+
+
+def merge_milk_waste(entries, entry_id, changes):
+    index = next((i for i, entry in enumerate(entries) if entry.get("id") == entry_id), None)
+    if index is None:
+        raise HTTPException(404, "Milk waste occurrence not found")
+    previous = entries[index]
+    validated = validate_milk_waste({**previous, **changes}, entry_id)
+    updated = {**previous, **{key: validated[key] for key in changes}}
+    # Keep historical entries editable even when a bottle no longer exists.
+    target = validated.get("feeding_id")
+    if (
+        target == previous.get("feeding_id") and str(validated["child"]) == str(previous.get("child"))
+        and ("amount" not in changes or validated["amount"] <= milk_volume(previous.get("amount")))
+    ):
+        target = None
+    return index, updated, target
 
 
 @app.patch("/api/milk-waste/{entry_id}")
 async def update_milk_waste(entry_id: str, request: Request):
     payload = await read_json_object(request)
-    async with milk_waste_lock:
-        entries = read_milk_waste_entries()
-        index = next((i for i, entry in enumerate(entries) if entry.get("id") == entry_id), None)
-        if index is None:
-            raise HTTPException(404, "Milk waste occurrence not found")
-        previous = entries[index]
-        updated = validate_milk_waste(payload, entry_id)
-        if "feeding_id" not in updated and "feeding_id" in previous:
-            # An older client can edit the entry without replacing its link.
-            updated["feeding_id"] = previous["feeding_id"]
-        entries[index] = updated
-        write_milk_waste_entries(entries)
-        return updated
+    changes = {key: value for key, value in payload.items() if key in MILK_WASTE_EDITABLE_FIELDS}
+    _, _, target = merge_milk_waste(read_milk_waste_entries(), entry_id, changes)
+    async with bottle_lock(target):
+        bottle = await read_milk_bottle(target) if target is not None else None
+        async with milk_waste_lock:
+            # Re-merge after the GET: preserve concurrent note edits, and never
+            # validate a changed association against the previous bottle.
+            entries = read_milk_waste_entries()
+            index, updated, current = merge_milk_waste(entries, entry_id, changes)
+            if current is not None:
+                if current != target:
+                    raise HTTPException(409, {"code": "milk_waste_bottle_unavailable"})
+                validate_bottle_capacity(entries, updated, bottle, entries[index])
+            if updated != entries[index]:
+                entries[index] = updated
+                write_milk_waste_entries(entries)
+            return updated
 
 
 @app.delete("/api/milk-waste/{entry_id}", status_code=204)
@@ -353,6 +518,10 @@ async def fetch_baby_buddy_api(method, path, *, params=None, body=None):
             method, resource, "complete", started, response.status_code,
             logging.WARNING if response.is_error else logging.INFO,
         )
+    if response.status_code in (401, 403):
+        # An Ingress refusal never reaches this proxy. Mark real upstream
+        # denials without relaying private response bodies or auth challenges.
+        raise HTTPException(response.status_code, {"code": "baby_buddy_authorization"})
     return response, bytes(content), payload
 
 
@@ -378,6 +547,20 @@ async def readiness():
     )
 
 
+def check_feeding_amount(feeding_id, body):
+    try:
+        patch = json.loads(body)
+        if not isinstance(patch, dict) or "amount" not in patch:
+            return
+        amount = float(patch["amount"])
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        # Leave malformed requests and non-measured feedings to Baby Buddy.
+        return
+    total = linked_total(read_milk_waste_entries(), feeding_id)
+    if total > 0 and amount < total:
+        raise HTTPException(422, {"code": "feeding_below_waste"})
+
+
 @app.api_route(
     "/api/baby-buddy/{path:path}",
     methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
@@ -388,9 +571,14 @@ async def proxy_baby_buddy(path: str, request: Request):
     if request.method in ("POST", "PATCH", "PUT"):
         body = await read_limited_body(request)
 
-    response, content, _ = await fetch_baby_buddy_api(
-        request.method, path, params=dict(request.query_params), body=body,
-    )
+    match = re.fullmatch(r"feedings/([0-9]{1,16})/?", path)
+    feeding_id = int(match[1]) if match and request.method in ("PATCH", "PUT") else None
+    async with bottle_lock(feeding_id):
+        if feeding_id is not None:
+            check_feeding_amount(feeding_id, body)
+        response, content, _ = await fetch_baby_buddy_api(
+            request.method, path, params=dict(request.query_params), body=body,
+        )
 
     excluded_headers = {"transfer-encoding", "content-encoding", "content-length", "connection", "server"}
     response_headers = {

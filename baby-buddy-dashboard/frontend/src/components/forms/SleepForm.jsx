@@ -1,86 +1,81 @@
 import { useState } from "react";
 import { api } from "../../api";
 import Modal, { FormField, FormInput, FormButton, FormError, DeleteIconButton } from "../Modal";
+import FormDiagnostics from "../FormDiagnostics";
 
 import { colors } from "../../utils/colors";
 import { useLanguage } from "../../utils/i18n";
 import { formatTime } from "../../utils/formatters";
 import { apiErrorTranslationKey, findSleepOverlap } from "../../utils/formValidation";
-import { localDatetimeToApi } from "../../utils/datetime";
+import { formatLocalDatetimeInput } from "../../utils/datetime";
+import { activityRangePatch, activityTextPatch } from "../../utils/activityEditing";
 
-function toLocalDatetime(date) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export default function SleepForm({ childId, timerId, timerStart, entry, sleepEntries = [], onDone, onClose }) {
+export default function SleepForm({ childId, timerId, timerError, onTimerStopped, timerStart, entry, sleepEntries = [], onDone, onClose }) {
   const { language, t } = useLanguage();
   const isEdit = !!entry;
-  const now = new Date();
-  const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-  const [start, setStart] = useState(entry?.start ? toLocalDatetime(new Date(entry.start)) : toLocalDatetime(oneHourAgo));
-  const [end, setEnd] = useState(entry?.end ? toLocalDatetime(new Date(entry.end)) : toLocalDatetime(now));
+  const operation = isEdit ? "edit" : timerId ? "timer" : "create";
+  const [{ originalStart, originalEnd }] = useState(() => {
+    const now = Date.now();
+    return {
+      originalStart: formatLocalDatetimeInput(new Date(entry?.start ?? now - 60 * 60 * 1000)),
+      originalEnd: formatLocalDatetimeInput(new Date(entry?.end ?? now)),
+    };
+  });
+  const [start, setStart] = useState(originalStart);
+  const [end, setEnd] = useState(originalEnd);
   const [notes, setNotes] = useState(entry?.notes || "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
+  const clearError = () => setFailure(null);
+  const error = failure && t(failure.key ?? apiErrorTranslationKey(failure.error), failure.params);
   const remove = async () => {
     if (!entry?.id || saving) return;
-    setError("");
+    clearError();
     setSaving(true);
     try {
       await api.deleteSleep(entry.id);
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      setFailure({ error: requestError, operation: "delete" });
       setSaving(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving) return;
-    setError("");
-    if (!timerId && new Date(end) <= new Date(start)) {
-      setError(t("form.error.endBeforeStart"));
+    if (saving || timerError) return;
+    clearError();
+    const timing = operation === "timer" ? { dates: {}, effective: {} }
+      : activityRangePatch(entry, { start, end, originalStart, originalEnd });
+    if (timing.error) {
+      setFailure({ error: timing.error, key: timing.error, fields: [timing.field] });
       return;
     }
-    const overlap = findSleepOverlap(sleepEntries, {
+    const overlap = (!isEdit || Object.keys(timing.dates).length > 0) && findSleepOverlap(sleepEntries, {
       timerId,
       timerStart,
-      start,
-      end,
+      ...timing.effective,
       excludedId: entry?.id,
     });
     if (overlap) {
-      setError(t(overlap.nap ? "form.error.napOverlap" : "form.error.sleepOverlap", {
-        start: formatTime(overlap.start, language),
-        end: formatTime(overlap.end, language),
-      }));
+      const key = overlap.nap ? "form.error.napOverlap" : "form.error.sleepOverlap";
+      setFailure({ error: key, key, params: { start: formatTime(overlap.start, language), end: formatTime(overlap.end, language) } });
       return;
     }
     setSaving(true);
     try {
+      const data = { ...timing.dates, ...activityTextPatch(entry, "notes", notes) };
       if (isEdit) {
-        const data = {
-          start: localDatetimeToApi(start),
-          end: localDatetimeToApi(end),
-        };
-        if (notes.trim()) data.notes = notes.trim();
-        await api.updateSleep(entry.id, data);
+        if (Object.keys(data).length) await api.updateSleep(entry.id, data);
       } else {
-        const data = { child: childId };
-        if (notes.trim()) data.notes = notes.trim();
-        if (timerId) {
-          data.timer = timerId;
-        } else {
-          data.start = localDatetimeToApi(start);
-          data.end = localDatetimeToApi(end);
-        }
+        data.child = childId;
+        if (timerId) data.timer = timerId;
         await api.createSleep(data);
       }
       onDone();
     } catch (requestError) {
-      setError(t(apiErrorTranslationKey(requestError)));
+      if (timerId && apiErrorTranslationKey(requestError) === "form.error.timerStopped") onTimerStopped();
+      setFailure({ error: requestError });
       setSaving(false);
     }
   };
@@ -98,7 +93,7 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
               <FormInput
                 type="datetime-local"
                 value={start}
-                onChange={(e) => { setStart(e.target.value); setError(""); }}
+                onChange={(e) => { setStart(e.target.value); clearError(); }}
                 required
               />
             </FormField>
@@ -106,7 +101,7 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
               <FormInput
                 type="datetime-local"
                 value={end}
-                onChange={(e) => { setEnd(e.target.value); setError(""); }}
+                onChange={(e) => { setEnd(e.target.value); clearError(); }}
                 required
               />
             </FormField>
@@ -116,12 +111,13 @@ export default function SleepForm({ childId, timerId, timerStart, entry, sleepEn
           <FormInput
             type="text"
             value={notes}
-            onChange={(e) => { setNotes(e.target.value); setError(""); }}
+            onChange={(e) => { setNotes(e.target.value); clearError(); }}
           placeholder={t("common.optional")}
           />
         </FormField>
-        <FormError>{error}</FormError>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.sleep} disabled={saving}>
+        <FormError>{timerError ? t(timerError) : error}</FormError>
+        <FormDiagnostics error={failure?.error} fields={failure?.fields} activity="sleep" operation={failure?.operation ?? operation} />
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.sleep} disabled={saving || !!timerError}>
           {saving ? t("common.saving") : t(isEdit ? "form.sleep.editAction" : "form.sleep.save")}
         </FormButton></div>{isEdit && <DeleteIconButton color={colors.sleep} disabled={saving} onConfirm={remove} />}</div>
       </form>

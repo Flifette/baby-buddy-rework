@@ -28,19 +28,24 @@ import {
   getEntriesForDateKey,
   parseDuration,
   applyMilkWasteToFeedings,
+  liquidFeedingAmount,
+  localDateKey,
+  sleepEntriesForDay,
 } from "../utils/formatters";
 import { useUnits, formatVolume } from "../utils/units";
 import { useDisplayUnits } from "../utils/displayUnits";
-import { canDisplayFeedingVolume, isLiquidFeeding } from "../utils/displayUnitPreferences";
+import { isLiquidFeeding } from "../utils/displayUnitPreferences";
 import { useLanguage } from "../utils/i18n";
-import { measurableFeedingAmount } from "../utils/feedings";
 import { calculateCurrentMilkStock } from "../utils/milkStock";
+import EntryAction from "../components/EntryAction";
 
 const COLLAPSED_COUNT = 2;
 
-export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRaw, sleepEntries, weeklySleep, changes, tummyTimes, weeklyTummyTimes, pumping = [], stockFeedings = [], stockPumping = [], milkWaste = [], milkWasteHistory = milkWaste, period = "week", onEditEntry, visibleTiles = {} }) {
+export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRaw, sleepEntries, weeklySleep, changes, tummyTimes, weeklyTummyTimes, pumping = [], stockFeedings = [], stockPumping = [], stockState = "ready", stockUpdatedAt = null, milkWaste = [], milkWasteHistory = milkWaste, period = "week", onEditEntry, visibleTiles = {}, availability = {} }) {
   const units = useUnits();
   const displayUnits = useDisplayUnits();
+  const isMissing = (key) => availability[key] === "loading" || availability[key] === "unavailable";
+  const empty = (key, message) => t(isMissing(key) ? availability[key] === "loading" ? "common.loading" : "common.dataUnavailable" : message);
   const { language, locale, t } = useLanguage();
   const [expanded, setExpanded] = useState({});
   const [dayModal, setDayModal] = useState(null);
@@ -52,24 +57,24 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
   [feedings, milkWasteHistory, stockFeedings]);
   const displayMilkVolume = (value) => displayUnits.format("volume", value) ?? formatVolume(value);
   const displayFeedingVolume = (value, entry) => isLiquidFeeding(entry) ? displayUnits.format("volume", value) : null;
-  const displayFeedingTotals = canDisplayFeedingVolume(feedings);
-  const formatFeedingTotal = (value) => displayFeedingTotals ? displayUnits.format("volume", value) : null;
+  const formatFeedingTotal = (value) => displayUnits.format("volume", value);
   const feedingTimeline = toFeedingTimeline(netFeedings, formatVolume, language, displayFeedingVolume);
   const selectedFeedingVolume = selectedBar?.type === "feeding" ? formatFeedingTotal(selectedBar.value) : null;
   const diaperTimeline = toDiaperTimeline(changes, language);
-  const sleepBlocks = toSleepBlocks(sleepEntries, language);
+  const sleepBlocks = toSleepBlocks(period === "day" ? sleepEntriesForDay(sleepEntries, localDateKey(new Date())) : sleepEntries, language);
   const weeklyFeedings = aggregateByPeriod(netFeedings, "feeding", period, [], language);
   const sleepByDay = aggregateByPeriod(sleepEntries, "sleep", period, [], language);
   const tummyByDay = aggregateByPeriod(tummyTimes, "tummy", period, [], language);
 
   const totalMilkWaste = milkWaste.reduce((s, entry) => s + Number(entry.amount || 0), 0);
-  const totalFeeding = netFeedings.reduce((s, f) => s + Number(f.amount || 0), 0);
-  const hasFeedingVolume = feedings.some((f) => measurableFeedingAmount(f) > 0);
+  const totalFeeding = netFeedings.reduce((s, f) => s + liquidFeedingAmount(f), 0);
+  const hasFeedingVolume = feedings.some((f) => liquidFeedingAmount(f) > 0);
   const totalPumping = pumping.reduce((s, p) => s + Number(p.amount || 0), 0);
   const totalPumpingConsumed = feedings
     .filter((f) => f.type === "breast milk" && f.method === "bottle")
     .reduce((s, f) => s + Number(f.amount || 0), 0);
-  const currentMilkStock = calculateCurrentMilkStock(stockPumping, stockFeedings);
+  const hasStock = stockState === "ready" || stockState === "stale";
+  const currentMilkStock = hasStock ? calculateCurrentMilkStock(stockPumping, stockFeedings) : null;
   const pumpingTimeline = pumping
     .slice()
     .sort((a, b) => new Date(b.end || b.start || 0) - new Date(a.end || a.start || 0))
@@ -83,14 +88,11 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
         detail: date ? date.toLocaleDateString(locale) : "",
       };
     });
-  const totalSleep = sleepEntries.reduce(
-    (s, e) => s + parseDuration(e.duration),
-    0
-  );
+  const totalSleep = sleepByDay.reduce((sum, day) => sum + day.hours, 0);
   const totalDiapers = changes.length;
   const avgTummy =
     tummyTimes.length > 0
-      ? tummyTimes.reduce((s, t) => s + parseDuration(t.duration) * 60, 0) /
+      ? tummyTimes.reduce((s, t) => s + (parseDuration(t.duration) || 0) * 60, 0) /
         tummyTimes.length
       : 0;
 
@@ -110,9 +112,9 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
   const openDayModal = (day, dateKey, type) => {
     let dayData = [];
     if (type === "feeding") {
-      dayData = getEntriesForDateKey(feedings, dateKey, "start");
+      dayData = getEntriesForDateKey(netFeedings, dateKey, "start");
     } else if (type === "sleep") {
-      dayData = getEntriesForDateKey(sleepEntries, dateKey, "start");
+      dayData = sleepEntriesForDay(sleepEntries, dateKey);
     } else if (type === "tummy") {
       dayData = getEntriesForDateKey(tummyTimes, dateKey, "start");
     }
@@ -135,8 +137,9 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Bottle />}
             label={t("activity.feeding")}
-            value={hasFeedingVolume ? (formatFeedingTotal(totalFeeding) ?? formatVolume(totalFeeding)) : `${feedings.length}`}
-            sub={t("overview.feedingsCount", { count: feedings.length })}
+            value={isMissing("feedings") || (hasFeedingVolume && isMissing("milkWaste")) ? "—"
+              : hasFeedingVolume ? (formatFeedingTotal(totalFeeding) ?? formatVolume(totalFeeding)) : `${feedings.length}`}
+            sub={isMissing("feedings") ? empty("feedings") : t("overview.feedingsCount", { count: feedings.length })}
             color={colors.feeding}
           />
          </div>) : null}
@@ -144,8 +147,8 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Moon />}
             label={t("activity.sleep")}
-            value={`${totalSleep.toFixed(1)} ${t("unit.hourShort")}`}
-            sub={t("common.thisPeriod")}
+            value={isMissing("sleepEntries") ? "—" : `${totalSleep.toFixed(1)} ${t("unit.hourShort")}`}
+            sub={empty("sleepEntries", "common.thisPeriod")}
             color={colors.sleep}
           />
         </div>) : null}
@@ -153,8 +156,8 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Droplet />}
             label={t("activity.diaper")}
-            value={totalDiapers}
-            sub={t("overview.wetSolidMixed", { wet: wetCount, solid: solidCount, mixed: bothCount })}
+            value={isMissing("changes") ? "—" : totalDiapers}
+            sub={isMissing("changes") ? empty("changes") : t("overview.wetSolidMixed", { wet: wetCount, solid: solidCount, mixed: bothCount })}
             color={colors.diaper}
           />
         </div>) : null}
@@ -162,8 +165,8 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
           <StatCard
             icon={<Icons.Pump />}
             label={t("overview.pumping")}
-            value={displayMilkVolume(totalPumping)}
-            sub={t("overview.pumpingCount", { count: pumping.length })}
+            value={isMissing("pumping") ? "—" : displayMilkVolume(totalPumping)}
+            sub={isMissing("pumping") ? empty("pumping") : t("overview.pumpingCount", { count: pumping.length })}
             color={colors.pumping}
           />
         </div>) : null}
@@ -173,7 +176,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
           gap: 16,
         }}
       >
@@ -183,7 +186,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
             {feedingTimeline.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {(expanded.feedings ? feedingTimeline : feedingTimeline.slice(0, COLLAPSED_COUNT)).map((f, i, arr) => (
-                  <div key={i} className="entry-clickable" onClick={() => onEditEntry?.("feeding", f.entry)}>
+                  <EntryAction key={i} className="entry-clickable" onClick={() => onEditEntry?.("feeding", f.entry)}>
                     <TimelineItem
                       time={f.time}
                       label={f.label}
@@ -191,7 +194,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                       color={colors.feeding}
                       isLast={i === arr.length - 1}
                     />
-                  </div>
+                  </EntryAction>
                 ))}
                 {feedingTimeline.length > COLLAPSED_COUNT && (
                   <button className="expand-toggle" onClick={() => toggle("feedings")}>
@@ -201,10 +204,13 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
               </div>
             ) : (
               <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>
-                {t("overview.noFeedings")}
+                {empty("feedings", "overview.noFeedings")}
               </div>
             )}
-            {period !== "day" && weeklyFeedings.some((d) => d.amount > 0) && (
+            {period !== "day" && hasFeedingVolume && isMissing("milkWaste") && (
+              <div role="status" style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>{empty("milkWaste")}</div>
+            )}
+            {period !== "day" && !isMissing("milkWaste") && weeklyFeedings.some((d) => d.amount > 0) && (
               <>
                 <div style={{ marginTop: 16, height: 120 }}>
                   <ResponsiveContainer width="100%" height="100%">
@@ -238,15 +244,15 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
             {sleepBlocks.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {(expanded.sleep ? sleepBlocks : sleepBlocks.slice(0, COLLAPSED_COUNT)).map((s, i, arr) => (
-                  <div key={i} className="entry-clickable" onClick={() => onEditEntry?.("sleep", s.entry)}>
+                  <EntryAction key={i} className="entry-clickable" onClick={() => onEditEntry?.("sleep", s.entry)}>
                     <TimelineItem
                       time={`${s.start}–${s.end}`}
-                      label={`${s.duration.toFixed(1)} ${t("unit.hourShort")}${s.nap ? ` · ${t("overview.nap")}` : ""}`}
+                      label={`${s.knownDuration ? `${s.duration.toFixed(1)} ${t("unit.hourShort")}` : "—"}${s.nap ? ` · ${t("overview.nap")}` : ""}`}
                       detail={`${s.start} ${t("common.at")} ${s.end}`}
                       color={colors.sleep}
                       isLast={i === arr.length - 1}
                     />
-                  </div>
+                  </EntryAction>
                 ))}
                 {sleepBlocks.length > COLLAPSED_COUNT && (
                   <button className="expand-toggle" onClick={() => toggle("sleep")}>
@@ -256,7 +262,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
               </div>
             ) : (
               <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>
-                {t("overview.noSleep")}
+                {empty("sleepEntries", "overview.noSleep")}
               </div>
             )}
             {period !== "day" && sleepByDay.some((d) => d.hours > 0) && (
@@ -275,7 +281,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                 {selectedBar?.type === "sleep" && (
                   <ChartDetailBar
                     label={selectedBar.label}
-                    value={selectedBar.value}
+                    value={Number(selectedBar.value || 0).toFixed(1)}
                     unit={t("unit.hourShort")}
                     color={colors.sleep}
                     onViewEntries={() => openDayModal(selectedBar.label, selectedBar.dateKey, "sleep")}
@@ -294,7 +300,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
               <>
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   {(expanded.diapers ? diaperTimeline : diaperTimeline.slice(0, COLLAPSED_COUNT)).map((d, i) => (
-                    <div
+                    <EntryAction
                       key={i}
                       className="entry-clickable"
                       onClick={() => onEditEntry?.("diaper", d.entry)}
@@ -314,7 +320,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
                       <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--mono)" }}>
                         {d.ago}
                       </span>
-                    </div>
+                    </EntryAction>
                   ))}
                   {diaperTimeline.length > COLLAPSED_COUNT && (
                     <button className="expand-toggle" onClick={() => toggle("diapers")}>
@@ -356,7 +362,7 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
               </>
             ) : (
               <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>
-                {t("overview.noDiapers")}
+                {empty("changes", "overview.noDiapers")}
               </div>
             )}
           </SectionCard>
@@ -368,28 +374,37 @@ export default function OverviewTab({ feedings, weeklyFeedings: weeklyFeedingsRa
             {pumpingTimeline.length > 0 ? (
               <div style={{ display: "flex", flexDirection: "column" }}>
                 {(expanded.pumping ? pumpingTimeline : pumpingTimeline.slice(0, COLLAPSED_COUNT)).map((p, i, arr) => (
-                  <div key={`${p.time}-${i}`} className="entry-clickable" onClick={() => onEditEntry?.("pumping", p.entry)}><TimelineItem time={p.time} label={p.label} detail={p.detail} color={colors.pumping} isLast={i === arr.length - 1} /></div>
+                  <EntryAction key={`${p.time}-${i}`} className="entry-clickable" onClick={() => onEditEntry?.("pumping", p.entry)}><TimelineItem time={p.time} label={p.label} detail={p.detail} color={colors.pumping} isLast={i === arr.length - 1} /></EntryAction>
                 ))}
                 {pumpingTimeline.length > COLLAPSED_COUNT && (
                   <button className="expand-toggle" onClick={() => toggle("pumping")}>
                     {expanded.pumping ? t("common.collapse") : t("common.showMore", { count: pumpingTimeline.length - COLLAPSED_COUNT })}
                   </button>
                 )}
-                <div style={{ marginTop: 16, display: "flex", gap: 12, padding: "12px 16px", borderRadius: 12, background: "var(--bg)", border: "1px solid var(--border)" }}>
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.pumping }}>{displayMilkVolume(totalPumping)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.pumped")}</div></div>
-                  <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.feeding }}>{displayMilkVolume(totalPumpingConsumed)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.breastMilkBottle")}</div></div>
-                  <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: colors.milkWaste }}>{displayMilkVolume(totalMilkWaste)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.notConsumed")}</div></div>
-                  <div style={{ width: 1, background: "var(--border)" }} />
-                  <div style={{ flex: 1, textAlign: "center" }}><div style={{ fontSize: 18, fontWeight: 700, color: currentMilkStock < 0 ? "var(--error-color)" : colors.growth }}>{displayMilkVolume(currentMilkStock)}</div><div style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("overview.estimatedStock")}</div></div>
-                </div>
               </div>
             ) : (
               <div style={{ color: "var(--text-dim)", fontSize: 13, textAlign: "center", padding: 20 }}>
-                {t("overview.noPumping")}
+                {empty("pumping", "overview.noPumping")}
               </div>
             )}
+            <div style={{ marginTop: 16, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(78px, 1fr))", gap: 8, padding: "12px 8px", borderRadius: 12, background: "var(--bg)", border: "1px solid var(--border)", textAlign: "center" }}>
+              {[
+                [isMissing("pumping") ? "—" : displayMilkVolume(totalPumping), "overview.pumped", colors.pumping],
+                [isMissing("feedings") ? "—" : displayMilkVolume(totalPumpingConsumed), "overview.breastMilkBottle", colors.feeding],
+                [isMissing("milkWaste") ? "—" : displayMilkVolume(totalMilkWaste), "overview.notConsumed", colors.milkWaste],
+              ].map(([value, key, color]) => (
+                <div key={key}>
+                  <strong style={{ fontSize: 18, color }}>{value}</strong><br />
+                  <small style={{ color: "var(--text-dim)" }}>{t(key)}</small>
+                </div>
+              ))}
+              <div>
+                <strong style={{ fontSize: 18, color: currentMilkStock < 0 ? "var(--error-color)" : colors.growth }}>{hasStock ? displayMilkVolume(currentMilkStock) : "—"}</strong><br />
+                <small style={{ color: "var(--text-dim)" }}>{t("overview.estimatedStock")}</small>
+                {!hasStock && <small className="stock-stale-label">{t(stockState === "loading" ? "common.loading" : "common.dataUnavailable")}</small>}
+                {stockState === "stale" && stockUpdatedAt && <small className="stock-stale-label">{t("stock.updatedAt", { date: stockUpdatedAt.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) })}</small>}
+              </div>
+            </div>
           </SectionCard>
         </div>) : null}
 

@@ -104,7 +104,8 @@ export async function startFixture(test) {
     end: new Date(Date.now() - 21_300_000).toISOString(),
   };
   const state = {
-    timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, sleepPosts: [],
+    child: { ...fixtureChild }, timerPatches: [], stopOnTimerPatch: false,
+    timer, feeding, sleepReadUnavailable: false, sleepWriteUnavailable: false, stockPumpingUnavailable: false, sleepPosts: [],
     feedingRejection: null, feedingPatchRejection: null, feedingPosts: [], feedingPatches: [],
     weights: [], heights: [], temperatures: [],
   };
@@ -132,8 +133,24 @@ export async function startFixture(test) {
 
     if (!path.startsWith("/api/")) return reply(response, 404, {});
     if (incoming.headers.authorization !== `Token ${token}`) return reply(response, 401, {});
-    if (path === "/api/children/") return reply(response, 200, list([fixtureChild]));
+    if (path === "/api/children/") return reply(response, 200, list([state.child]));
     if (path === "/api/timers/") return reply(response, 200, list(state.timer ? [state.timer] : []));
+    if (state.timer && path === `/api/timers/${state.timer.id}/` && incoming.method === "PATCH") {
+      try {
+        const data = await readJson(incoming);
+        state.timerPatches.push(data);
+        const saved = { ...state.timer, ...data };
+        // A second device can stop the timer before the dashboard reads it back.
+        state.timer = state.stopOnTimerPatch ? null : saved;
+        return reply(response, 200, saved);
+      } catch {
+        return reply(response, 400, { detail: "Invalid fixture request" });
+      }
+    }
+    if (path === "/api/pumping/" && incoming.method === "GET" && state.stockPumpingUnavailable) {
+      const params = new URL(incoming.url, "http://127.0.0.1").searchParams;
+      if (!params.has("start_min")) return reply(response, 503, { detail: "Fixture stock unavailable" });
+    }
     if (incoming.method === "GET" && path === "/api/weight/") return reply(response, 200, list(state.weights));
     if (incoming.method === "GET" && path === "/api/height/") return reply(response, 200, list(state.heights));
     if (incoming.method === "GET" && path === "/api/temperature/") return reply(response, 200, list(state.temperatures));
@@ -151,6 +168,9 @@ export async function startFixture(test) {
           return reply(response, 400, { detail: "Invalid fixture request" });
         }
       }
+    }
+    if (path === `/api/feedings/${state.feeding.id}/` && incoming.method === "GET") {
+      return reply(response, 200, state.feeding);
     }
     if (path === `/api/feedings/${state.feeding.id}/` && incoming.method === "PATCH") {
       try {
@@ -199,7 +219,8 @@ export async function startFixture(test) {
 
   await mkdir(join(directory, "backend"));
   await copyFile(join(source, "backend", "server.py"), join(directory, "backend", "server.py"));
-  await cp(join(source, "frontend", "dist"), join(directory, "static"), { recursive: true });
+  const buildDirectory = process.env.BABY_BUDDY_TEST_DIST || join(source, "frontend", "dist");
+  await cp(buildDirectory, join(directory, "static"), { recursive: true });
   const fixtureUrl = await listen(fixture);
   backend = startBackend(directory, fixtureUrl);
   backendUrl = await backend.ready;

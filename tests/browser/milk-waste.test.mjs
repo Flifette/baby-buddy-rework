@@ -34,6 +34,12 @@ test("Mobile Chromium links a leftover to yesterday's bottle through the real lo
     assert.equal(await bottles.inputValue(), "", "The form must not guess a bottle");
     await bottles.selectOption(String(state.feeding.id));
 
+    await form.locator('input[type="number"]').fill("101");
+    await form.getByRole("button", { name: "Save uneaten milk", exact: true }).tap();
+    await form.getByText(/total uneaten milk exceeds/).waitFor();
+    assert.equal(await form.locator('input[type="number"]').getAttribute("aria-invalid"), "true");
+    await form.locator('input[type="number"]').fill("20");
+
     const saving = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith("/api/milk-waste") && response.request().method() === "POST");
     await form.getByRole("button", { name: "Save uneaten milk", exact: true }).tap();

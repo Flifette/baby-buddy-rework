@@ -2,6 +2,7 @@
 FROM --platform=$BUILDPLATFORM node:20.15.1-alpine3.20@sha256:09dbe0a53523c2482d85a037efc6b0e8e8bb16c6f1acf431fe36aa0ebc871c06 AS build
 
 COPY baby-buddy-dashboard/frontend/ /tmp/frontend/
+COPY baby-buddy-dashboard/config.yaml /tmp/config.yaml
 WORKDIR /tmp/frontend
 RUN npm ci && npm run build
 

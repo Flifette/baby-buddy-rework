@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api.js";
-import { createRefreshLoop, createSectionReads, readAllPages, refreshSections } from "../utils/babyDataRefresh.js";
+import {
+  createRefreshLoop, createSectionReads, createTimerSync, fixChildPicture, readAllPages, refreshSections,
+} from "../utils/babyDataRefresh.js";
 import { localDateKey } from "../utils/formatters.js";
 import { getMockData } from "../utils/mockData.js";
+import { activityAvailability } from "../utils/activityAvailability.js";
 
 const EMPTY = [];
 const EMPTY_SNAPSHOT = { data: {}, errors: {}, complete: false, lastSync: null, fullError: null };
 const DEFAULT_CONFIG = { demo_mode: false, refresh_interval: 30, unit_system: "metric" };
-
-function fixChildPicture(child) {
-  if (!child?.picture) return child;
-  try {
-    return { ...child, picture: `./api/media${new URL(child.picture).pathname}` };
-  } catch {
-    return child;
-  }
-}
+const ACTIVITY_SECTIONS = ["feedings", "sleepEntries", "pumping", "changes", "tummyTimes", "milkWaste", "weights", "heights", "temperatures", "notes"];
 
 function scopeKey(child, tab, period, day) {
   return JSON.stringify([child, tab, tab === "day" ? day : period]);
@@ -38,7 +33,8 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
   const [childrenError, setChildrenError] = useState(null);
   const [offline, setOffline] = useState(() => navigator.onLine === false);
   const [snapshots, setSnapshots] = useState(() => new Map());
-  const [timersByChild, setTimersByChild] = useState(() => new Map());
+  const [timers, setTimers] = useState(null);
+  const [timerSync] = useState(() => createTimerSync(setTimers));
   const [stockByChild, setStockByChild] = useState(() => new Map());
   const [refreshingKey, setRefreshingKey] = useState(null);
   const childrenRef = useRef(EMPTY);
@@ -105,6 +101,15 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
       } catch (error) {
         if (signal.aborted) return;
         setChildrenError(error);
+        if (error.code === "ingress_session" || error.code === "ingress_forbidden") {
+          // All sections use the same Ingress session. Keep the last snapshot
+          // and let the next normal refresh recheck access with one read.
+          setRefreshingKey(null);
+          updateSnapshot(scopeKey(active?.id, activeTab, period, dayKey), previous => ({
+            ...previous, complete: true, fullError: error,
+          }));
+          return;
+        }
       } finally {
         if (!signal.aborted) setChildrenReady(true);
       }
@@ -121,28 +126,37 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
         const { reads, fullStock } = createSectionReads(api, active.id, period, activeTab, dayKey);
         const settled = {};
         let firstError = null;
+        const markStockStale = () => setStockByChild(previous => {
+          const cached = previous.get(active.id);
+          if (signal.aborted || !cached || cached.stale) return previous;
+          return remember(previous, active.id, { ...cached, stale: true }, 2);
+        });
+        const applyTimers = timerSync.beginRead();
         await refreshSections(reads, signal, ({ key: sectionKey }, result) => {
           const { data, error } = result;
           if (error && !firstError) firstError = error;
+          if (error && (sectionKey === "stock" || (fullStock && ["feedings", "pumping"].includes(sectionKey)))) markStockStale();
           if (data) {
             Object.assign(settled, data);
             if (sectionKey === "timers") {
-              setTimersByChild(previous => signal.aborted ? previous : remember(previous, active.id, data.timers, 4));
+              applyTimers(data.timers);
             } else if (sectionKey === "stock") {
-              setStockByChild(previous => signal.aborted ? previous : remember(previous, active.id, data, 2));
+              const stockData = { ...data, updatedAt: new Date() };
+              setStockByChild(previous => signal.aborted ? previous : remember(previous, active.id, stockData, 2));
             }
           }
           updateSnapshot(target, previous => {
             const errors = { ...previous.errors };
             if (error) errors[sectionKey] = error;
             else delete errors[sectionKey];
-            return { ...previous, data: data ? { ...previous.data, ...data } : previous.data, errors };
+            const nextData = data && sectionKey !== "timers" ? { ...previous.data, ...data } : previous.data;
+            return { ...previous, data: nextData, errors };
           });
         });
 
         if (signal.aborted) return;
         if (fullStock && settled.feedings && settled.pumping) {
-          const stock = { stockFeedings: settled.feedings, stockPumping: settled.pumping };
+          const stock = { stockFeedings: settled.feedings, stockPumping: settled.pumping, updatedAt: new Date() };
           setStockByChild(previous => signal.aborted ? previous : remember(previous, active.id, stock, 2));
         }
         updateSnapshot(target, previous => ({
@@ -180,7 +194,7 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
       window.removeEventListener("offline", resume);
       loopRef.current = null;
     };
-  }, [config, demo, selectedId, period, activeTab, dayKey]);
+  }, [config, demo, selectedId, period, activeTab, dayKey, timerSync]);
 
   const selectChild = useCallback((id) => setSelectedId(id), []);
   const refetch = useCallback(() => loopRef.current?.refresh({ queue: true }), []);
@@ -189,6 +203,16 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
   const errors = demo ? {} : { ...snapshot.errors };
   if (!demo && childrenError) errors.children = childrenError;
   if (offline && !demo) errors.connection = new ApiError("Offline", { code: "request_network" });
+  const accessBlocked = childrenError?.code === "ingress_session" || childrenError?.code === "ingress_forbidden";
+  const availability = Object.fromEntries(ACTIVITY_SECTIONS.map(section => [
+    section,
+    demo ? "ready" : activityAvailability(Object.hasOwn(data, section), errors[section] || offline || accessBlocked, snapshot.complete),
+  ]));
+  const stockState = demo ? "ready" : activityAvailability(
+    Boolean(stock),
+    stock?.stale || errors.stock || offline || accessBlocked || (period === "all" && (errors.feedings || errors.pumping)),
+    snapshot.complete,
+  );
 
   return {
     children: availableChildren,
@@ -208,11 +232,16 @@ export function useBabyData(period = "week", { activeTab = "overview", day = new
     monthlySleep: data.monthlySleep || data.sleepEntries || EMPTY,
     pumping: data.pumping || EMPTY,
     stockFeedings: stock?.stockFeedings || mock?.feedings || EMPTY,
-    stockPumping: stock?.stockPumping || EMPTY,
+    stockPumping: stock?.stockPumping || mock?.pumping || EMPTY,
+    stockState,
+    stockUpdatedAt: stock?.updatedAt || null,
+    availability,
     milkWaste: data.milkWaste || EMPTY,
     milkWasteHistory: data.milkWasteHistory || data.milkWaste || EMPTY,
     notes: data.notes || EMPTY,
-    timers: mock?.timers || timersByChild.get(child?.id) || EMPTY,
+    timers: mock?.timers || timers || EMPTY,
+    timersReady: demo || timers !== null,
+    confirmTimer: timerSync.confirm,
     loading: !config || (!demo && !offline && !childrenReady),
     viewLoading: !demo && !offline && !!child && !snapshot.complete,
     refreshing: !offline && refreshingKey === key,
