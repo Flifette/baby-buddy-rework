@@ -59,6 +59,23 @@ def fake_upstream(handler, *, addon_mode=True):
 
 
 class ProxyReliabilityTests(unittest.TestCase):
+    def test_upstream_access_denial_is_marked_and_does_not_expose_the_response(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                requests = []
+
+                def upstream(request):
+                    requests.append(request.method)
+                    return httpx.Response(status, text="PRIVATE_BODY", headers={"WWW-Authenticate": "PRIVATE_HEADER"})
+
+                with fake_upstream(upstream) as client, self.assertLogs(server.logger, "WARNING") as logs:
+                    response = client.post("/api/baby-buddy/feedings/", json={"notes": "PRIVATE_NOTE"})
+                self.assertEqual(requests, ["POST"])
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json(), {"detail": {"code": "baby_buddy_authorization"}})
+                self.assertNotIn("www-authenticate", response.headers)
+                self.assertNotIn("PRIVATE", "".join(logs.output))
+
     def test_response_interrupted_after_headers_returns_a_gateway_timeout(self):
         body = TrackedBody(b'{"results":', error=httpx.ReadTimeout("private error text"))
         with fake_upstream(lambda request: httpx.Response(200, stream=body)) as client:

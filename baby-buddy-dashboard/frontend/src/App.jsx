@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useBabyData } from "./hooks/useBabyData";
 import { useTimers } from "./hooks/useTimers";
 import { UnitContext } from "./utils/units";
@@ -6,7 +6,8 @@ import { DisplayUnitsContext, useDisplayUnitSettings } from "./utils/displayUnit
 import { PERIODS, PeriodContext } from "./utils/period";
 import { Icons } from "./components/Icons";
 import { colors } from "./utils/colors";
-import { getAge, formatElapsed } from "./utils/formatters";
+import { getAge, formatElapsed, localDateFromKey, localDateKey } from "./utils/formatters";
+import { currentDayKey, subscribeToLocalDay } from "./utils/localDayClock";
 import OverviewTab from "./tabs/OverviewTab";
 import DayTab from "./tabs/DayTab";
 import GrowthTab from "./tabs/GrowthTab";
@@ -102,7 +103,13 @@ export default function App() {
   const { t } = useLanguage();
   const [period, setPeriod] = useState("week");
   const [activeTab, setActiveTab] = useState("overview");
-  const [day, setDay] = useState(() => new Date());
+  const todayKey = useSyncExternalStore(subscribeToLocalDay, currentDayKey);
+  const [pinnedDay, setPinnedDay] = useState(null);
+  const day = localDateFromKey(pinnedDay ?? todayKey);
+  const setDay = (date) => {
+    const key = localDateKey(date);
+    setPinnedDay(key === currentDayKey() ? null : key);
+  };
   const data = useBabyData(period, { activeTab, day });
   const timer = useTimers(data.timers, data.child?.id, data.refetch, data.confirmTimer);
   const [modal, setModal] = useState(null);
@@ -188,7 +195,9 @@ function AppContent({ data: rawData, timer, activeTab, setActiveTab, period, set
     data.refetch();
   };
   const formChildId = modal?.childId ?? data.child?.id;
-  const syncError = data.error
+  const syncError = data.error?.code === "ingress_session" ? t("form.error.ingressSession")
+    : data.error?.code === "ingress_forbidden" ? t("form.error.ingressForbidden")
+    : data.error
     ? t(data.lastSync ? "common.syncStale" : "common.connectionError")
     : data.failedSections?.length ? t("common.syncPartial") : null;
   return (

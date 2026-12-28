@@ -23,6 +23,7 @@ function localDateTime(date) {
 export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
   const { locale, t } = useLanguage();
   const bottleHelpId = useId();
+  const errorId = useId();
   const selectedChild = entry?.child?.id ?? entry?.child ?? childId;
   // Keep the same key if the server saved the entry but the response was lost.
   const [requestId] = useState(() => entry?.id ? undefined : newMilkWasteRequestId());
@@ -129,7 +130,9 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
       }
       onDone();
     } catch (requestError) {
-      setFailure({ error: requestError, operation });
+      const fields = requestError.code === "milk_waste_over_capacity" ? ["amount"]
+        : requestError.code === "milk_waste_bottle_unavailable" ? ["feeding_id"] : [];
+      setFailure({ error: requestError, operation, fields });
       setSaving(false);
     }
   };
@@ -151,14 +154,18 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
     <Modal title={t(entry ? "form.milkWaste.edit" : "form.milkWaste.add")} onClose={onClose} busy={saving}>
       <form onSubmit={submit}>
         <FormField label={t("form.milkWaste.amount")}>
-          <FormInput type="number" min="1" max="5000" step="1" value={amount} onChange={(event) => { setAmount(event.target.value); clearError(); }} required autoFocus />
+          <FormInput type="number" min="1" max="5000" step="1" value={amount}
+            aria-invalid={failure?.fields?.includes("amount") || undefined}
+            aria-describedby={failure?.fields?.includes("amount") ? errorId : undefined}
+            onChange={(event) => { setAmount(event.target.value); clearError(); }} required autoFocus />
         </FormField>
         <FormField label={t("common.dateTime")}>
           <FormInput type="datetime-local" value={time} onChange={(event) => { setTime(event.target.value); clearError(); }} required />
         </FormField>
         <FormField label={t("form.milkWaste.bottle")}>
           <FormSelect options={choices} value={link}
-            aria-label={t("form.milkWaste.bottle")} aria-describedby={bottleHelpId}
+            aria-label={t("form.milkWaste.bottle")} aria-invalid={failure?.fields?.includes("feeding_id") || undefined}
+            aria-describedby={failure?.fields?.includes("feeding_id") ? errorId : bottleHelpId}
             onChange={(event) => { setLink(event.target.value); clearError(); }} />
           <div id={bottleHelpId} role="status" style={{ marginTop: 6, color: "var(--text-muted)", fontSize: 12, lineHeight: 1.4 }}>
             {t(bottleHelp)}
@@ -167,7 +174,7 @@ export default function MilkWasteForm({ childId, entry, onDone, onClose }) {
         <FormField label={t("common.note")}>
           <FormInput value={note} onChange={(event) => { setNote(event.target.value); clearError(); }} placeholder={t("form.milkWaste.placeholder")} maxLength={500} />
         </FormField>
-        <FormError>{failure && t(typeof failure.error === "string" ? failure.error : apiErrorTranslationKey(failure.error))}</FormError>
+        {failure && <div id={errorId}><FormError>{t(typeof failure.error === "string" ? failure.error : apiErrorTranslationKey(failure.error))}</FormError></div>}
         <FormDiagnostics error={failure?.error} fields={failure?.fields} operation={failure?.operation} activity="milkWaste" />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
           <div style={{ flex: 1 }}>

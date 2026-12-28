@@ -25,11 +25,19 @@ export function apiErrorTranslationKey(error) {
   if (["baby_buddy_timeout", "request_timeout"].includes(error?.code)) return "form.error.timeout";
   if (["baby_buddy_unavailable", "request_network"].includes(error?.code)) return "form.error.connection";
   if (["baby_buddy_invalid_response", "request_invalid_response"].includes(error?.code)) return "form.error.server";
+  if (error?.code === "milk_waste_over_capacity") return "form.error.milkWasteOverCapacity";
+  if (error?.code === "milk_waste_bottle_unavailable") return "form.milkWaste.selectedBottleUnavailable";
 
   const status = Number(error?.status || /API error (\d+)/i.exec(error?.message || "")?.[1] || 0);
   const detail = `${error?.detail || ""} ${error?.message || ""}`.toLowerCase();
   if (!status && /failed to fetch|network|connexion|connection/.test(detail)) return "form.error.connection";
-  if (status === 401 || status === 403) return "form.error.authorization";
+  if (status === 401 || status === 403) {
+    if (error?.code === "ingress_session") return "form.error.ingressSession";
+    if (error?.code === "ingress_forbidden") return "form.error.ingressForbidden";
+    if (error?.code === "dashboard_access") return "form.error.dashboardAccess";
+    if (error?.code === "baby_buddy_authorization" && status === 403) return "form.error.babyBuddyForbidden";
+    return "form.error.authorization";
+  }
   if (status === 400 && timerNoLongerExists(error)) return "form.error.timerStopped";
   if (status === 409 || /already exists|déjà|duplicate|unique|overlap|chevauch|intersects the specified time period/.test(detail)) return "form.error.duplicate";
   if (status === 400 || /required|invalid|not a valid|incorrect|must be|ensure this/.test(detail)) return "form.error.invalid";
@@ -132,6 +140,9 @@ export function feedingApiErrorInfo(error) {
   });
   if (!VALIDATION_STATUSES.has(status) || NON_VALIDATION_ERROR_KEYS.has(fallback)) {
     return { key: fallback, fields: [], status };
+  }
+  if (error?.code === "feeding_below_waste") {
+    return { key: "form.error.feedingBelowWaste", fields: ["amount"], status };
   }
 
   const messages = feedingValidationMessages(error, message);

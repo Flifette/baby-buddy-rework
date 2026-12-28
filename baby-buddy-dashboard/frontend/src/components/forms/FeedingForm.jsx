@@ -50,8 +50,13 @@ export default function FeedingForm({ childId, timerId, timerError, onTimerStopp
   const [notes, setNotes] = useState(entry?.notes || "");
   const [saving, setSaving] = useState(false);
   const [issue, setIssue] = useState(null);
+  const [restored, setRestored] = useState(false);
+  const sessionLost = issue?.key === "form.error.ingressSession";
   const errorId = useId();
-  const clearIssue = () => setIssue(null);
+  const clearIssue = () => {
+    if (!sessionLost) setIssue(null);
+    setRestored(false);
+  };
   const fieldError = (field) => issue?.fields.includes(field) ? {
     "aria-invalid": true,
     "aria-describedby": errorId,
@@ -74,6 +79,23 @@ export default function FeedingForm({ childId, timerId, timerError, onTimerStopp
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving || timerError) return;
+    if (sessionLost) {
+      // Only Home Assistant can renew Ingress. Check access without replaying
+      // the write, and keep the draft until a separate, explicit submission.
+      setSaving(true);
+      try {
+        const config = await api.getConfig({ cache: "no-store" });
+        if (typeof config?.demo_mode === "boolean") {
+          setIssue(null);
+          setRestored(true);
+        }
+      } catch (error) {
+        if (error.code === "ingress_forbidden") setIssue(feedingApiErrorInfo(error));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     clearIssue();
     const draft = { type, method, amount, start, end, notes, originalStart, originalEnd, shiftedEnd };
     const operation = isEdit ? "edit" : timerId ? "timer" : "create";
@@ -178,10 +200,12 @@ export default function FeedingForm({ childId, timerId, timerError, onTimerStopp
           />
         </FormField>
         {(timerError || issue) && <div id={errorId}><FormError>{t(timerError || issue.key)}</FormError></div>}
+        {restored && !timerError && <p role="status">{t("form.feeding.sessionRestored")}</p>}
         <FormDiagnostics details={issue} activity="feeding" />
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}><div style={{ flex: 1 }}><FormButton color={colors.feeding} disabled={saving || !!timerError}>
-          {saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
-        </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving} onConfirm={remove} />}</div>
+          {sessionLost ? t(saving ? "form.feeding.checkingSession" : "form.feeding.checkSession")
+            : saving ? t("common.saving") : t(isEdit ? "form.feeding.editAction" : "form.feeding.save")}
+        </FormButton></div>{isEdit && <DeleteIconButton color={colors.feeding} disabled={saving || sessionLost} onConfirm={remove} />}</div>
       </form>
     </Modal>
   );
